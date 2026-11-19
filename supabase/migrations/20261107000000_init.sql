@@ -1,9 +1,6 @@
--- Finora schema. All money is bigint centavos (₱1.00 = 100).
--- Every table carries user_id and row-level security limits each user to their own rows.
 
 create extension if not exists pgcrypto;
 
--- ---------- profiles ----------
 create table public.profiles (
   user_id uuid primary key references auth.users (id) on delete cascade,
   full_name text not null default '',
@@ -14,7 +11,6 @@ create table public.profiles (
   created_at timestamptz not null default now()
 );
 
--- Create a profile automatically when someone signs up.
 create function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -27,7 +23,6 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
--- ---------- wallets ----------
 create table public.wallets (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -40,7 +35,6 @@ create table public.wallets (
 );
 create index wallets_user_idx on public.wallets (user_id);
 
--- Balance starts at the opening balance.
 create function public.wallet_set_opening() returns trigger language plpgsql as $$
 begin
   new.balance := new.opening_balance;
@@ -49,7 +43,6 @@ end $$;
 create trigger wallet_opening before insert on public.wallets
   for each row execute function public.wallet_set_opening();
 
--- ---------- transactions ----------
 create table public.transactions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -64,7 +57,6 @@ create table public.transactions (
 );
 create index transactions_user_date_idx on public.transactions (user_id, occurred_on desc);
 
--- Keep wallet balances in step with every insert, edit and delete.
 create function public.tx_apply_balance() returns trigger language plpgsql as $$
 begin
   if tg_op in ('UPDATE', 'DELETE') then
@@ -82,7 +74,6 @@ end $$;
 create trigger tx_balance after insert or update or delete on public.transactions
   for each row execute function public.tx_apply_balance();
 
--- ---------- transfers between wallets ----------
 create table public.transfers (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -111,7 +102,6 @@ end $$;
 create trigger transfer_balance after insert or update or delete on public.transfers
   for each row execute function public.transfer_apply_balance();
 
--- ---------- budgets ----------
 create table public.budgets (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -122,7 +112,6 @@ create table public.budgets (
   unique (user_id, category, period)
 );
 
--- ---------- savings goals ----------
 create table public.goals (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -138,7 +127,6 @@ create table public.goal_entries (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   goal_id uuid not null references public.goals (id) on delete cascade,
-  -- positive = deposit, negative = withdrawal
   amount bigint not null check (amount <> 0),
   label text not null default 'Deposit',
   occurred_on date not null default current_date,
@@ -156,7 +144,6 @@ end $$;
 create trigger goal_entry_apply after insert on public.goal_entries
   for each row execute function public.goal_apply_entry();
 
--- ---------- upcoming bills ----------
 create table public.bills (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -166,7 +153,6 @@ create table public.bills (
   created_at timestamptz not null default now()
 );
 
--- ---------- row-level security ----------
 do $$
 declare t text;
 begin
@@ -180,7 +166,6 @@ alter table public.profiles enable row level security;
 create policy "own profile" on public.profiles for all
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
--- A transaction or transfer may only touch the caller's own wallets.
 create function public.assert_own_wallet() returns trigger language plpgsql as $$
 begin
   if tg_table_name = 'transactions' then

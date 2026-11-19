@@ -1,7 +1,3 @@
--- Loads Juan's demo data into the signed-in user's own account.
--- Dates are shifted so the latest activity is "today", which keeps the dashboard lively.
--- Call from the app (Settings > Load demo data) or SQL: select public.seed_demo_data();
-
 create or replace function public.seed_demo_data() returns void
 language plpgsql security invoker set search_path = public as $$
 declare

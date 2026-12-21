@@ -1,7 +1,7 @@
 import 'server-only';
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
-import { todayIn, type Bill, type Budget, type Category, type Goal, type Transaction, type Wallet } from '@finora/core';
+import { textSearchFilter, todayIn, type TransactionFilters, type Bill, type Budget, type Category, type Goal, type Transaction, type Wallet } from '@finora/core';
 import { createClient } from './supabase/server';
 
 export interface Transfer {
@@ -132,4 +132,45 @@ export const loadFinances = cache(async (): Promise<Finances> => {
 export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions = { month: 'short', day: '2-digit', year: 'numeric' }) {
   const [y, m, d] = iso.split('-').map(Number);
   return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+/** One page of transactions matching the filters, filtered and counted by Postgres. */
+export async function searchTransactions(filters: TransactionFilters, page: number, pageSize: number) {
+  const supabase = await createClient();
+  const run = (pageNo: number) => {
+    let query = supabase.from('transactions').select('*', { count: 'exact' });
+    if (filters.kind) query = query.eq('kind', filters.kind);
+    if (filters.category) query = query.eq('category', filters.category);
+    if (filters.walletId) query = query.eq('wallet_id', filters.walletId);
+    if (filters.from) query = query.gte('occurred_on', filters.from);
+    if (filters.to) query = query.lte('occurred_on', filters.to);
+    const text = textSearchFilter(filters.q);
+    if (text) query = query.or(text);
+    return query
+      .order('occurred_on', { ascending: false })
+      .order('created_at', { ascending: false })
+      .range((pageNo - 1) * pageSize, pageNo * pageSize - 1);
+  };
+
+  let pageNo = page;
+  let res = await run(pageNo);
+  // A stale ?page= past the end: show the last page instead of an empty one.
+  if (!res.error && !res.data?.length && (res.count ?? 0) > 0 && pageNo > 1) {
+    pageNo = Math.ceil((res.count ?? 0) / pageSize);
+    res = await run(pageNo);
+  }
+  if (res.error) throw new Error(res.error.message);
+
+  const rows: Transaction[] = (res.data ?? []).map((t) => ({
+    id: t.id,
+    walletId: t.wallet_id,
+    kind: t.kind,
+    category: t.category as Category,
+    amount: Number(t.amount),
+    title: t.title,
+    note: t.note,
+    occurredOn: t.occurred_on
+  }));
+  const count = res.count ?? rows.length;
+  return { rows, count, page: pageNo, pages: Math.max(1, Math.ceil(count / pageSize)) };
 }

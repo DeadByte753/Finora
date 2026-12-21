@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, formatPeso, totals } from '@finora/core';
-import { formatDate, loadFinances } from '@/lib/data';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, formatPeso, hasFilters, normalizeFilters, totals } from '@finora/core';
+import { formatDate, loadFinances, searchTransactions } from '@/lib/data';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Empty, PageHeader } from '@/components/ui';
 import { ActionButton, ActionForm } from '@/components/forms';
@@ -14,24 +14,33 @@ const PAGE = 20;
 export default async function Transactions({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const f = await loadFinances();
-  const type = sp.type === 'income' || sp.type === 'expense' ? sp.type : 'all';
-  const q = (sp.q ?? '').toLowerCase();
-  const page = Math.max(1, Number(sp.page) || 1);
+  const filters = normalizeFilters(
+    { q: sp.q, kind: sp.type, category: sp.category, walletId: sp.wallet, from: sp.from, to: sp.to },
+    f.wallets.map((w) => w.id)
+  );
+  const active = hasFilters(filters);
+  const result = await searchTransactions(filters, Math.max(1, Number(sp.page) || 1), PAGE);
+  const { rows: shown, count, page, pages } = result;
   const newKind = sp.new === 'income' ? 'income' : 'expense';
   const walletName = new Map(f.wallets.map((w) => [w.id, w.name]));
   const all = totals(f.transactions);
-  const editing = f.transactions.find((t) => t.id === sp.edit);
+  const editing = f.transactions.find((t) => t.id === sp.edit) ?? shown.find((t) => t.id === sp.edit);
 
-  const rows = f.transactions.filter(
-    (t) => (type === 'all' || t.kind === type) && (!q || t.title.toLowerCase().includes(q) || t.category.toLowerCase().includes(q))
-  );
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE));
-  const shown = rows.slice((page - 1) * PAGE, page * PAGE);
-  const link = (patch: Record<string, string | number>) => {
-    const p = new URLSearchParams({ ...(type !== 'all' && { type }), ...(q && { q }), ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, String(v)])) });
-    return `/transactions?${p}`;
+  /** Link that keeps the current filters (so they survive refresh and paging) and applies `patch`. */
+  const link = (patch: Record<string, string | number | null> = {}) => {
+    const base: Record<string, string | null> = {
+      q: filters.q || null,
+      type: filters.kind,
+      category: filters.category,
+      wallet: filters.walletId,
+      from: filters.from,
+      to: filters.to
+    };
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...base, ...patch })) if (v !== null && v !== '') p.set(k, String(v));
+    const qs = p.toString();
+    return qs ? `/transactions?${qs}` : '/transactions';
   };
-
   const editHref = (id: string) => `${link({ edit: id })}#edit`;
 
   return (
@@ -138,24 +147,54 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
       </section>
 
       <section className="px-card flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <form className="flex min-w-[240px] flex-1 gap-2" action="/transactions">
-            {type !== 'all' && <input type="hidden" name="type" value={type} />}
-            <label htmlFor="q" className="sr-only">Search transactions</label>
-            <input id="q" name="q" type="search" defaultValue={sp.q ?? ''} placeholder="Search transactions" className="px-input" />
-            <button type="submit" className="px-btn">Search</button>
-          </form>
-          <div role="group" aria-label="Type" className="flex gap-2">
-            {(['all', 'income', 'expense'] as const).map((t) => (
-              <Link key={t} href={link({ type: t === 'all' ? '' : t, page: 1 })} aria-current={type === t ? 'true' : undefined} className={`px-btn capitalize ${type === t ? 'px-btn-primary' : ''}`}>
-                {t}
-              </Link>
-            ))}
+        <form action="/transactions" method="get" aria-label="Search and filter transactions" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label htmlFor="q" className="px-label">Search title or note</label>
+            <input id="q" name="q" type="search" defaultValue={filters.q} maxLength={80} placeholder="Search transactions" className="px-input" />
           </div>
-        </div>
+          <div>
+            <label htmlFor="f-type" className="px-label">Type</label>
+            <select id="f-type" name="type" defaultValue={filters.kind ?? ''} className="px-input">
+              <option value="">All</option>
+              <option value="income">Income</option>
+              <option value="expense">Expense</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="f-category" className="px-label">Category</label>
+            <select id="f-category" name="category" defaultValue={filters.category ?? ''} className="px-input">
+              <option value="">All categories</option>
+              <optgroup label="Expenses">{EXPENSE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</optgroup>
+              <optgroup label="Income">{INCOME_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</optgroup>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="f-wallet" className="px-label">Wallet</label>
+            <select id="f-wallet" name="wallet" defaultValue={filters.walletId ?? ''} className="px-input">
+              <option value="">All wallets</option>
+              {f.wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="f-from" className="px-label">From date</label>
+            <input id="f-from" name="from" type="date" defaultValue={filters.from ?? ''} className="px-input" />
+          </div>
+          <div>
+            <label htmlFor="f-to" className="px-label">To date</label>
+            <input id="f-to" name="to" type="date" defaultValue={filters.to ?? ''} className="px-input" />
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <button type="submit" className="px-btn px-btn-primary">Apply filters</button>
+            {active && <Link href="/transactions" className="px-btn">Clear</Link>}
+          </div>
+        </form>
+
+        <p aria-live="polite" className="text-muted">
+          {active ? `${count} ${count === 1 ? 'match' : 'matches'}` : `${count} ${count === 1 ? 'transaction' : 'transactions'}`}
+        </p>
 
         {shown.length === 0 ? (
-          <Empty>No transactions match.</Empty>
+          <Empty>{active ? 'No transactions match these filters.' : 'No transactions yet.'}</Empty>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] border-collapse">

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { todayIn, type Bill, type Budget, type Category, type Goal, type Transaction, type Wallet } from '@finora/core';
+import { todayIn, type RecurringRule, type Bill, type Budget, type Category, type Goal, type Transaction, type Wallet } from '@finora/core';
 import { supabase } from './supabase';
 
 export interface Finances {
@@ -13,6 +13,8 @@ export interface Finances {
   budgets: Budget[];
   goals: Goal[];
   bills: Bill[];
+  recurring: RecurringRule[];
+  recurringError: string | null;
 }
 
 interface Ctx {
@@ -30,14 +32,22 @@ async function fetchAll(): Promise<Finances> {
   } = await supabase.auth.getUser();
   if (!user) throw new Error('Signed out');
 
-  const [profile, wallets, txs, transfers, budgets, goals, bills] = await Promise.all([
+  // Create any recurring transactions that have come due before reading. Never blocks loading.
+  try {
+    await supabase.rpc('run_recurring_rules');
+  } catch {
+    /* ignore */
+  }
+
+  const [profile, wallets, txs, transfers, budgets, goals, bills, rules] = await Promise.all([
     supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle(),
     supabase.from('wallets').select('*').order('created_at'),
     supabase.from('transactions').select('*').order('occurred_on', { ascending: false }).order('created_at', { ascending: false }).limit(500),
     supabase.from('transfers').select('*').order('occurred_on', { ascending: false }).limit(50),
     supabase.from('budgets').select('*').order('created_at'),
     supabase.from('goals').select('*').order('created_at'),
-    supabase.from('bills').select('*').order('due_on')
+    supabase.from('bills').select('*').order('due_on'),
+    supabase.from('recurring_rules').select('*').order('created_at')
   ]);
   const err = [profile, wallets, txs, transfers, budgets, goals, bills].find((r) => r.error)?.error;
   if (err) throw new Error(err.message);
@@ -62,7 +72,19 @@ async function fetchAll(): Promise<Finances> {
     transfers: (transfers.data ?? []).map((t) => ({ id: t.id, from: t.from_wallet, to: t.to_wallet, amount: Number(t.amount), note: t.note, occurredOn: t.occurred_on })),
     budgets: (budgets.data ?? []).map((b) => ({ id: b.id, category: b.category as Category, period: b.period, limit: Number(b.limit_amount) })),
     goals: (goals.data ?? []).map((g) => ({ id: g.id, name: g.name, target: Number(g.target), saved: Number(g.saved), targetDate: g.target_date })),
-    bills: (bills.data ?? []).map((b) => ({ id: b.id, name: b.name, amount: Number(b.amount), dueOn: b.due_on }))
+    bills: (bills.data ?? []).map((b) => ({ id: b.id, name: b.name, amount: Number(b.amount), dueOn: b.due_on })),
+    recurring: (rules.data ?? []).map((r) => ({
+      id: r.id,
+      walletId: r.wallet_id,
+      kind: r.kind,
+      category: r.category as Category,
+      amount: Number(r.amount),
+      title: r.title,
+      frequency: r.frequency,
+      nextRunOn: r.next_run_on,
+      active: r.active
+    })),
+    recurringError: rules.error?.message ?? null
   };
 }
 

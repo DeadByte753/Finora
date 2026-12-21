@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, expenseAlerts, parsePeso, periodRange, todayIn, type Category, type Transaction, type WalletKind } from '@finora/core';
+import { EXPENSE_CATEGORIES, FREQUENCIES, INCOME_CATEGORIES, expenseAlerts, kindOfCategory, parsePeso, periodRange, todayIn, type Category, type Transaction, type WalletKind } from '@finora/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@finora/core';
 import { createClient } from '@/lib/supabase/server';
@@ -347,4 +347,50 @@ export async function deleteTransfer(id: string): Promise<FormState> {
   if (error) return { error: error.message };
   if (!data?.length) return { error: 'That transfer no longer exists.' };
   return done('Transfer deleted. Balances restored.');
+}
+
+export async function addRecurring(_p: FormState, f: FormData): Promise<FormState> {
+  const title = str(f, 'title');
+  const amount = parsePeso(str(f, 'amount'));
+  const category = str(f, 'category');
+  const kind = kindOfCategory(category);
+  const walletId = str(f, 'walletId');
+  const frequency = str(f, 'frequency');
+  const startOn = str(f, 'startOn');
+
+  if (!title) return { error: 'Give it a short name, like "Weekly allowance".' };
+  if (title.length > 80) return { error: 'Keep the name under 80 characters.' };
+  if (!amount) return { error: 'Enter an amount above ₱0.' };
+  if (!kind) return { error: 'Pick a category.' };
+  if (!walletId) return { error: 'Pick the wallet it goes through.' };
+  if (!(FREQUENCIES as readonly string[]).includes(frequency)) return { error: 'Pick how often it repeats.' };
+  if (!isDate(startOn)) return { error: 'Pick the first date.' };
+
+  const supabase = await createClient();
+  const { data: profile } = await supabase.from('profiles').select('time_zone').maybeSingle();
+  // A past start date would back-fill every missed occurrence at once, so start today or later.
+  if (startOn < todayIn(profile?.time_zone ?? 'Asia/Manila')) return { error: 'Start today or a later date.' };
+
+  const { error } = await supabase
+    .from('recurring_rules')
+    .insert({ title, amount, category, kind, wallet_id: walletId, frequency: frequency as (typeof FREQUENCIES)[number], next_run_on: startOn });
+  if (error) return { error: error.message };
+  return done('Saved. It will be added on its due dates.');
+}
+
+export async function deleteRecurring(id: string): Promise<FormState> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('recurring_rules').delete().eq('id', id).select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That rule no longer exists.' };
+  return done('Recurring rule deleted. Transactions it already made are kept.');
+}
+
+/** Paused rules create nothing; resuming skips what fell during the pause (the recurring_resume trigger). */
+export async function setRecurringActive(id: string, active: boolean): Promise<FormState> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('recurring_rules').update({ active }).eq('id', id).select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That rule no longer exists.' };
+  return done(active ? 'Resumed.' : 'Paused.');
 }

@@ -62,7 +62,10 @@ export default function Home() {
       <Row>
         <Btn title="+ Add expense" variant="mint" style={{ flex: 1 }} onPress={() => router.push({ pathname: '/add', params: { kind: 'expense' } })} />
         <Btn title="Add allowance" style={{ flex: 1 }} onPress={() => router.push({ pathname: '/add', params: { kind: 'income' } })} />
-        <Btn title="Bills" onPress={() => router.push('/bills')} />
+      </Row>
+      <Row>
+        <Btn title="Bills" style={{ flex: 1 }} onPress={() => router.push('/bills')} />
+        <Btn title="Recurring" style={{ flex: 1 }} onPress={() => router.push('/recurring')} />
       </Row>
 
       <AllowancePlanner plan={plan} allowanceLabel={data.allowanceLabel} hasBills={safe.bills.length > 0} />

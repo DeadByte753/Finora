@@ -1,4 +1,5 @@
-import type { Bill, Budget, BudgetPeriod, Category, Centavos, Goal, ISODate, Transaction, Wallet } from './types.ts';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './types.ts';
+import type { Bill, Budget, BudgetPeriod, Category, Centavos, Goal, ISODate, Transaction, TxKind, Wallet } from './types.ts';
 
 /* ---------- money ---------- */
 
@@ -25,6 +26,13 @@ export function parsePeso(input: string): Centavos | null {
   const [whole, frac = ''] = clean.split('.');
   const value = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
   return Number.isSafeInteger(value) ? value : null;
+}
+
+/** Whether a category is income or expense, or null if it is neither. Income and expense categories never overlap. */
+export function kindOfCategory(category: string): TxKind | null {
+  if ((INCOME_CATEGORIES as readonly string[]).includes(category)) return 'income';
+  if ((EXPENSE_CATEGORIES as readonly string[]).includes(category)) return 'expense';
+  return null;
 }
 
 /** Sign-aware amount for a transaction (+income, -expense). */

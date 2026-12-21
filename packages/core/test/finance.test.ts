@@ -10,6 +10,7 @@ import {
   expenseAlerts,
   formatPeso,
   goalPace,
+  kindOfCategory,
   parsePeso,
   periodRange,
   safeToSpend,
@@ -272,4 +273,12 @@ test('allowance planner: ignores savings wallets, income and spending that is no
   assert.equal(p.historyDays, 14); // history is longer than the window
   assert.equal(p.avgDailySpend, 0);
   assert.equal(p.status, 'on-track');
+});
+
+test('kindOfCategory tells income from expense categories', () => {
+  assert.equal(kindOfCategory('Allowance'), 'income');
+  assert.equal(kindOfCategory('Part-time Income'), 'income');
+  assert.equal(kindOfCategory('Transportation'), 'expense');
+  assert.equal(kindOfCategory('Others'), 'expense');
+  assert.equal(kindOfCategory('Nonsense'), null);
 });

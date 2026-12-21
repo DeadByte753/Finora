@@ -116,10 +116,29 @@ export type Database = {
         },
         'id' | 'user_id' | 'created_at'
       >;
+      recurring_rules: Table<
+        {
+          id: string;
+          user_id: string;
+          wallet_id: string;
+          kind: 'income' | 'expense';
+          category: string;
+          amount: number;
+          title: string;
+          frequency: 'daily' | 'weekly' | 'monthly';
+          next_run_on: string;
+          start_on: string;
+          active: boolean;
+          created_at: string;
+        },
+        'id' | 'user_id' | 'start_on' | 'active' | 'created_at'
+      >;
     };
     Views: { [_ in never]: never };
     Functions: {
       seed_demo_data: { Args: Record<PropertyKey, never>; Returns: undefined };
+      /** Creates every recurring transaction that has come due; returns how many. */
+      run_recurring_rules: { Args: Record<PropertyKey, never>; Returns: number };
     };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };

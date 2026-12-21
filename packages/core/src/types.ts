@@ -60,6 +60,24 @@ export interface Goal {
   targetDate: ISODate | null;
 }
 
+export const FREQUENCIES = ['daily', 'weekly', 'monthly'] as const;
+export type Frequency = (typeof FREQUENCIES)[number];
+
+/** A transaction that repeats. The database creates each one when it comes due. */
+export interface RecurringRule {
+  id: string;
+  walletId: string;
+  kind: TxKind;
+  category: Category;
+  amount: Centavos;
+  title: string;
+  frequency: Frequency;
+  /** The next date a transaction will be created. */
+  nextRunOn: ISODate;
+  /** Paused rules keep their place but create nothing. */
+  active: boolean;
+}
+
 export interface Bill {
   id: string;
   name: string;

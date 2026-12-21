@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  allowancePlan,
   budgetStatus,
   changePct,
   crossedAlert,
@@ -126,4 +127,80 @@ test('changePct and todayIn', () => {
   assert.equal(changePct(520700, 259500), 101);
   assert.equal(changePct(100, 0), null);
   assert.equal(todayIn('Asia/Manila', new Date('2026-10-31T17:30:00Z')), '2026-11-01');
+});
+
+const cashOnly = (balance: number): Wallet[] => [{ id: 'cash', name: 'Cash', kind: 'cash', balance, spendable: true }];
+const spend = (day: string, amount: number, walletId = 'cash') => tx(`s-${day}-${walletId}`, 'Spend', 'Food', walletId, day, amount);
+
+test('allowance planner: on track with the demo data', () => {
+  const p = allowancePlan({ wallets, transactions, bills, today: '2026-10-31', nextAllowanceOn: '2026-11-02' });
+  // History starts Oct 25, so 6 complete days (Oct 25-30) count: 18500 + 5200 + 2600 + 45000 = 71300.
+  assert.equal(p.historyDays, 6);
+  assert.equal(p.avgDailySpend, 11883);
+  assert.equal(p.perDay, 93100); // matches Safe to spend today
+  assert.equal(p.pool, 186200);
+  assert.equal(p.status, 'on-track');
+  assert.equal(p.runOutOn, null);
+  assert.equal(p.projectedLeft, 186200 - 11883 * 2);
+  assert.equal(p.paceDiff, 11883 - 93100);
+});
+
+test('allowance planner: tight when spending is near the daily amount', () => {
+  // ₱1,000 for 5 days is ₱200 a day; spending ₱180 a day is 90% of it.
+  const p = allowancePlan({ wallets: cashOnly(100000), transactions: [spend('2026-10-30', 18000)], bills: [], today: '2026-10-31', nextAllowanceOn: '2026-11-05' });
+  assert.equal(p.perDay, 20000);
+  assert.equal(p.avgDailySpend, 18000);
+  assert.equal(p.status, 'tight');
+  assert.equal(p.projectedLeft, 100000 - 18000 * 5);
+});
+
+test('allowance planner: says which day the money runs out', () => {
+  const history = [spend('2026-10-28', 20000), spend('2026-10-29', 20000), spend('2026-10-30', 20000)];
+  const p = allowancePlan({ wallets: cashOnly(30000), transactions: history, bills: [], today: '2026-10-31', nextAllowanceOn: '2026-11-05' });
+  assert.equal(p.historyDays, 3);
+  assert.equal(p.avgDailySpend, 20000);
+  assert.equal(p.perDay, 6000);
+  assert.equal(p.status, 'run-out');
+  // ₱300 covers one full ₱200 day (Oct 31), so Nov 1 is the first day it falls short.
+  assert.equal(p.runOutOn, '2026-11-01');
+  assert.equal(p.daysShort, 4);
+  assert.equal(p.projectedLeft, 30000 - 20000 * 5);
+});
+
+test('allowance planner: the money lasts exactly when usual spending equals the pool', () => {
+  const p = allowancePlan({ wallets: cashOnly(100000), transactions: [spend('2026-10-30', 20000)], bills: [], today: '2026-10-31', nextAllowanceOn: '2026-11-05' });
+  assert.equal(p.status, 'tight'); // 20000 x 5 days = 100000, not over
+  assert.equal(p.runOutOn, null);
+  assert.equal(p.projectedLeft, 0);
+});
+
+test('allowance planner: no history shows the daily amount without a verdict', () => {
+  const p = allowancePlan({ wallets: cashOnly(60000), transactions: [], bills: [], today: '2026-10-31', nextAllowanceOn: '2026-11-03' });
+  assert.equal(p.status, 'no-history');
+  assert.equal(p.avgDailySpend, null);
+  assert.equal(p.historyDays, 0);
+  assert.equal(p.perDay, 20000);
+  assert.equal(p.projectedLeft, null);
+  // Only today's transactions: the day is unfinished, so there is still nothing to average.
+  const t = allowancePlan({ wallets: cashOnly(60000), transactions: [spend('2026-10-31', 5000)], bills: [], today: '2026-10-31', nextAllowanceOn: '2026-11-03' });
+  assert.equal(t.status, 'no-history');
+});
+
+test('allowance planner: bills that exceed your money mean running out today', () => {
+  const p = allowancePlan({ wallets: cashOnly(1000), transactions: [], bills, today: '2026-10-31', nextAllowanceOn: '2026-11-02' });
+  assert.equal(p.status, 'run-out');
+  assert.equal(p.runOutOn, '2026-10-31');
+  assert.equal(p.perDay, 0);
+});
+
+test('allowance planner: ignores savings wallets, income and spending that is not recent', () => {
+  const history = [
+    spend('2026-10-30', 500000, 'bpi'), // savings wallet: not daily spending
+    tx('inc', 'Allowance', 'Allowance', 'cash', '2026-10-30', 150000, 'income'),
+    spend('2026-10-01', 90000) // before the 14-day window
+  ];
+  const p = allowancePlan({ wallets, transactions: history, bills: [], today: '2026-10-31', nextAllowanceOn: '2026-11-02' });
+  assert.equal(p.historyDays, 14); // history is longer than the window
+  assert.equal(p.avgDailySpend, 0);
+  assert.equal(p.status, 'on-track');
 });

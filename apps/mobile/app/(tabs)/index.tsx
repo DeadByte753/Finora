@@ -1,9 +1,10 @@
 import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { addDays, budgetStatus, formatPeso, safeToSpend } from '@finora/core';
+import { addDays, allowancePlan, budgetStatus, formatPeso, safeToSpend } from '@finora/core';
 import { shortDate, useFinances } from '@/lib/finances';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
+import { AllowancePlanner } from '@/components/AllowancePlanner';
 import { Bar, Btn, Card, CountUp, H, Money, Row, Screen, T } from '@/components/ui';
 
 export default function Home() {
@@ -41,6 +42,7 @@ export default function Home() {
 
   const next = data.nextAllowanceOn && data.nextAllowanceOn >= data.today ? data.nextAllowanceOn : addDays(data.today, 7);
   const safe = safeToSpend({ wallets: data.wallets, transactions: data.transactions, bills: data.bills, today: data.today, nextAllowanceOn: next });
+  const plan = allowancePlan({ wallets: data.wallets, transactions: data.transactions, bills: data.bills, today: data.today, nextAllowanceOn: next });
   const over = data.budgets.map((b) => budgetStatus(b, data.transactions, data.today)).filter((b) => b.state === 'over');
   const walletName = new Map(data.wallets.map((w) => [w.id, w.name]));
 
@@ -62,6 +64,8 @@ export default function Home() {
         <Btn title="Add allowance" style={{ flex: 1 }} onPress={() => router.push({ pathname: '/add', params: { kind: 'income' } })} />
         <Btn title="Bills" onPress={() => router.push('/bills')} />
       </Row>
+
+      <AllowancePlanner plan={plan} allowanceLabel={data.allowanceLabel} hasBills={safe.bills.length > 0} />
 
       <H size={11}>Wallets</H>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>

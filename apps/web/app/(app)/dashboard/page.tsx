@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import {
+  allowancePlan,
   budgetStatus,
   categoryColor,
   changePct,
@@ -13,6 +14,7 @@ import {
   addDays
 } from '@finora/core';
 import { formatDate, loadFinances } from '@/lib/data';
+import { AllowancePlanner } from '@/components/AllowancePlanner';
 import { CountUp } from '@/components/CountUp';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Bar, Empty, PageHeader, stateStyle } from '@/components/ui';
@@ -44,6 +46,7 @@ export default async function Dashboard() {
 
   const nextAllowance = f.profile.nextAllowanceOn && f.profile.nextAllowanceOn >= f.today ? f.profile.nextAllowanceOn : addDays(f.today, 7);
   const safe = safeToSpend({ wallets: f.wallets, transactions: f.transactions, bills: f.bills, today: f.today, nextAllowanceOn: nextAllowance });
+  const plan = allowancePlan({ wallets: f.wallets, transactions: f.transactions, bills: f.bills, today: f.today, nextAllowanceOn: nextAllowance });
   const month = periodRange('monthly', f.today);
   const monthTotals = totals(f.transactions, month.start, month.end);
   const all = totals(f.transactions);
@@ -133,6 +136,8 @@ export default async function Dashboard() {
           <Link href="/wallets#move" className="px-btn mt-auto">Move money</Link>
         </div>
       </section>
+
+      <AllowancePlanner plan={plan} allowanceLabel={f.profile.allowanceLabel} hasBills={safe.bills.length > 0} />
 
       <section aria-label="Summary" className="stagger grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
         {[

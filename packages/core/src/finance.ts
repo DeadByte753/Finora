@@ -84,6 +84,8 @@ export interface SafeToSpend {
   /** Bills due from today until the day before the next allowance. */
   billsReserved: Centavos;
   bills: Bill[];
+  /** Spendable money at the start of today, before today's spending and income. */
+  startOfDay: Centavos;
   /** Days the money must last, counting today (minimum 1). */
   days: number;
   /** Daily amount fixed at the start of today. */
@@ -122,7 +124,90 @@ export function safeToSpend(input: {
   const leftToday = dailyAllowance - spentToday;
   const usedPct = dailyAllowance === 0 ? (spentToday > 0 ? 100 : 0) : (spentToday / dailyAllowance) * 100;
 
-  return { spendable, billsReserved, bills: due, days, dailyAllowance, spentToday, leftToday, usedPct };
+  return { spendable, billsReserved, bills: due, startOfDay, days, dailyAllowance, spentToday, leftToday, usedPct };
+}
+
+/* ---------- allowance planner ---------- */
+
+export type PlanStatus = 'on-track' | 'tight' | 'run-out' | 'no-history';
+
+export interface AllowancePlan {
+  nextAllowanceOn: ISODate;
+  /** Days the money must last, counting today. */
+  days: number;
+  /** Money to cover those days: spendable at the start of today minus bills due before the allowance. */
+  pool: Centavos;
+  /** What you can spend each day to make it last. Same figure as "Safe to spend today". */
+  perDay: Centavos;
+  /** Average daily spending over recent complete days, or null with no history. */
+  avgDailySpend: Centavos | null;
+  /** How many complete days that average covers (0 to the window size). */
+  historyDays: number;
+  status: PlanStatus;
+  /** First day the money won't cover your usual spending, when status is 'run-out'. */
+  runOutOn: ISODate | null;
+  /** Days between running out and the allowance arriving (0 unless status is 'run-out'). */
+  daysShort: number;
+  /** Money left the day before the allowance at your usual pace; negative means short. Null with no history. */
+  projectedLeft: Centavos | null;
+  /** Usual daily spending minus the daily amount; positive means you spend more than the plan. Null with no history. */
+  paceDiff: Centavos | null;
+}
+
+/** Spending at or above this share of the daily amount is flagged as tight. */
+export const TIGHT_RATIO = 0.85;
+
+/**
+ * Compares the daily amount that makes your money last until the next allowance with what you
+ * actually spend per day. History is the complete days before today (today is still in progress),
+ * up to `windowDays`, on spendable wallets only; a newer account averages over the days it has.
+ */
+export function allowancePlan(input: {
+  wallets: Wallet[];
+  transactions: Transaction[];
+  bills: Bill[];
+  today: ISODate;
+  nextAllowanceOn: ISODate;
+  windowDays?: number;
+}): AllowancePlan {
+  const { wallets, transactions, today, nextAllowanceOn, windowDays = 14 } = input;
+  const safe = safeToSpend(input);
+  const pool = safe.startOfDay - safe.billsReserved;
+  const { days } = safe;
+  const perDay = safe.dailyAllowance;
+
+  const first = transactions.reduce<ISODate | null>((min, t) => (min === null || t.occurredOn < min ? t.occurredOn : min), null);
+  const historyDays = first === null ? 0 : Math.min(windowDays, Math.max(0, daysBetween(first, today)));
+
+  let avgDailySpend: Centavos | null = null;
+  if (historyDays > 0) {
+    const windowStart = addDays(today, -historyDays);
+    const spendableIds = new Set(wallets.filter((w) => w.spendable).map((w) => w.id));
+    const spent = transactions
+      .filter((t) => t.kind === 'expense' && spendableIds.has(t.walletId) && t.occurredOn >= windowStart && t.occurredOn < today)
+      .reduce((sum, t) => sum + t.amount, 0);
+    avgDailySpend = Math.floor(spent / historyDays);
+  }
+
+  const projectedLeft = avgDailySpend === null ? null : pool - avgDailySpend * days;
+  const paceDiff = avgDailySpend === null ? null : avgDailySpend - perDay;
+  const base = { nextAllowanceOn, days, pool, perDay, avgDailySpend, historyDays, projectedLeft, paceDiff };
+
+  const runsOut = (on: ISODate): AllowancePlan => ({
+    ...base,
+    status: 'run-out',
+    runOutOn: on,
+    daysShort: Math.max(0, daysBetween(on, nextAllowanceOn))
+  });
+
+  // Bills alone already take more than you have.
+  if (pool <= 0) return runsOut(today);
+  if (avgDailySpend === null) return { ...base, status: 'no-history', runOutOn: null, daysShort: 0 };
+
+  if (avgDailySpend * days > pool) return runsOut(addDays(today, Math.floor(pool / avgDailySpend)));
+
+  const status = avgDailySpend * days >= pool * TIGHT_RATIO ? 'tight' : 'on-track';
+  return { ...base, status, runOutOn: null, daysShort: 0 };
 }
 
 /* ---------- budgets ---------- */

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { todayIn, type RecurringRule, type Bill, type Budget, type Category, type Goal, type Transaction, type Wallet } from '@finora/core';
+import { todayIn, type Debt, type RecurringRule, type Bill, type Budget, type Category, type Goal, type Transaction, type Wallet } from '@finora/core';
 import { supabase } from './supabase';
 
 export interface Finances {
@@ -15,6 +15,8 @@ export interface Finances {
   bills: Bill[];
   recurring: RecurringRule[];
   recurringError: string | null;
+  debts: Debt[];
+  debtsError: string | null;
 }
 
 interface Ctx {
@@ -39,7 +41,7 @@ async function fetchAll(): Promise<Finances> {
     /* ignore */
   }
 
-  const [profile, wallets, txs, transfers, budgets, goals, bills, rules] = await Promise.all([
+  const [profile, wallets, txs, transfers, budgets, goals, bills, rules, debtRows] = await Promise.all([
     supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle(),
     supabase.from('wallets').select('*').order('created_at'),
     supabase.from('transactions').select('*').order('occurred_on', { ascending: false }).order('created_at', { ascending: false }).limit(500),
@@ -47,8 +49,20 @@ async function fetchAll(): Promise<Finances> {
     supabase.from('budgets').select('*').order('created_at'),
     supabase.from('goals').select('*').order('created_at'),
     supabase.from('bills').select('*').order('due_on'),
-    supabase.from('recurring_rules').select('*').order('created_at')
+    supabase.from('recurring_rules').select('*').order('created_at'),
+    supabase.from('debts').select('*').order('created_at')
   ]);
+
+  // The expense each debt came from. Not fatal if the debts table is missing.
+  const debtList = debtRows.error ? [] : debtRows.data;
+  const parents = new Map<string, { title: string; occurred_on: string }>();
+  if (debtList.length) {
+    const { data: found } = await supabase
+      .from('transactions')
+      .select('id, title, occurred_on')
+      .in('id', [...new Set(debtList.map((d) => d.transaction_id))]);
+    for (const t of found ?? []) parents.set(t.id, t);
+  }
   const err = [profile, wallets, txs, transfers, budgets, goals, bills].find((r) => r.error)?.error;
   if (err) throw new Error(err.message);
 
@@ -84,7 +98,17 @@ async function fetchAll(): Promise<Finances> {
       nextRunOn: r.next_run_on,
       active: r.active
     })),
-    recurringError: rules.error?.message ?? null
+    recurringError: rules.error?.message ?? null,
+    debts: debtList.map((d) => ({
+      id: d.id,
+      transactionId: d.transaction_id,
+      person: d.person,
+      amount: Number(d.amount),
+      settledOn: d.settled_on,
+      expenseTitle: parents.get(d.transaction_id)?.title ?? 'Expense',
+      expenseOn: parents.get(d.transaction_id)?.occurred_on ?? d.created_at.slice(0, 10)
+    })),
+    debtsError: debtRows.error?.message ?? null
   };
 }
 

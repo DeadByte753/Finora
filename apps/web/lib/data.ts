@@ -1,7 +1,7 @@
 import 'server-only';
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
-import { textSearchFilter, todayIn, type RecurringRule, type TransactionFilters, type Bill, type Budget, type Category, type Goal, type Transaction, type Wallet } from '@finora/core';
+import { textSearchFilter, todayIn, type Debt, type RecurringRule, type TransactionFilters, type Bill, type Budget, type Category, type Goal, type Transaction, type Wallet } from '@finora/core';
 import { createClient } from './supabase/server';
 
 export interface Transfer {
@@ -43,6 +43,10 @@ export interface Finances {
   recurring: RecurringRule[];
   /** Set when the recurring_rules migration hasn't been applied yet, so the page can say so. */
   recurringError: string | null;
+  /** Everyone's shares of expenses you paid for them, open and settled. */
+  debts: Debt[];
+  /** Set when the debts migration hasn't been applied yet. */
+  debtsError: string | null;
 }
 
 /** Everything the signed-in user's pages need, fetched once per request. */
@@ -61,7 +65,7 @@ export const loadFinances = cache(async (): Promise<Finances> => {
     /* ignore */
   }
 
-  const [profile, wallets, txs, transfers, budgets, goals, entries, bills, rules] = await Promise.all([
+  const [profile, wallets, txs, transfers, budgets, goals, entries, bills, rules, debtRows] = await Promise.all([
     supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle(),
     supabase.from('wallets').select('*').order('created_at'),
     supabase.from('transactions').select('*').order('occurred_on', { ascending: false }).order('created_at', { ascending: false }).limit(1000),
@@ -70,8 +74,20 @@ export const loadFinances = cache(async (): Promise<Finances> => {
     supabase.from('goals').select('*').order('created_at'),
     supabase.from('goal_entries').select('*').order('occurred_on', { ascending: false }),
     supabase.from('bills').select('*').order('due_on'),
-    supabase.from('recurring_rules').select('*').order('created_at')
+    supabase.from('recurring_rules').select('*').order('created_at'),
+    supabase.from('debts').select('*').order('created_at')
   ]);
+
+  // The expense each debt came from, for its title and date. Not fatal if the debts table is missing.
+  const debtList = debtRows.error ? [] : debtRows.data;
+  const parents = new Map<string, { title: string; occurred_on: string }>();
+  if (debtList.length) {
+    const { data } = await supabase
+      .from('transactions')
+      .select('id, title, occurred_on')
+      .in('id', [...new Set(debtList.map((d) => d.transaction_id))]);
+    for (const t of data ?? []) parents.set(t.id, t);
+  }
 
   const firstError = [profile, wallets, txs, transfers, budgets, goals, entries, bills].find((r) => r.error)?.error;
   if (firstError) throw new Error(firstError.message);
@@ -148,7 +164,17 @@ export const loadFinances = cache(async (): Promise<Finances> => {
       nextRunOn: r.next_run_on,
       active: r.active
     })),
-    recurringError: rules.error?.message ?? null
+    recurringError: rules.error?.message ?? null,
+    debts: debtList.map((d) => ({
+      id: d.id,
+      transactionId: d.transaction_id,
+      person: d.person,
+      amount: Number(d.amount),
+      settledOn: d.settled_on,
+      expenseTitle: parents.get(d.transaction_id)?.title ?? 'Expense',
+      expenseOn: parents.get(d.transaction_id)?.occurred_on ?? d.created_at.slice(0, 10)
+    })),
+    debtsError: debtRows.error?.message ?? null
   };
 });
 

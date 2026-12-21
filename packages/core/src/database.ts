@@ -116,6 +116,18 @@ export type Database = {
         },
         'id' | 'user_id' | 'created_at'
       >;
+      debts: Table<
+        {
+          id: string;
+          user_id: string;
+          transaction_id: string;
+          person: string;
+          amount: number;
+          settled_on: string | null;
+          created_at: string;
+        },
+        'id' | 'user_id' | 'settled_on' | 'created_at'
+      >;
       recurring_rules: Table<
         {
           id: string;
@@ -139,6 +151,8 @@ export type Database = {
       seed_demo_data: { Args: Record<PropertyKey, never>; Returns: undefined };
       /** Creates every recurring transaction that has come due; returns how many. */
       run_recurring_rules: { Args: Record<PropertyKey, never>; Returns: number };
+      /** Marks one person's open debts settled and records one income transaction; returns the total. */
+      settle_debts: { Args: { p_debt_ids: string[]; p_wallet_id: string }; Returns: number };
     };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };

@@ -1,5 +1,5 @@
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './types.ts';
-import type { Bill, Budget, BudgetPeriod, Category, Centavos, Goal, ISODate, Transaction, TxKind, Wallet } from './types.ts';
+import type { Bill, Budget, BudgetPeriod, Category, Centavos, Debt, Goal, ISODate, Transaction, TxKind, Wallet } from './types.ts';
 
 /* ---------- money ---------- */
 
@@ -335,6 +335,65 @@ export function expenseAlerts(
     if (alert) alerts.push(alert);
   }
   return alerts.sort((x, y) => ALERT_RANK[y.kind] - ALERT_RANK[x.kind]);
+}
+
+/* ---------- split bills ---------- */
+
+export const MAX_PERSON_LENGTH = 40;
+
+export interface Split {
+  person: string;
+  amount: Centavos;
+}
+
+/**
+ * Validates the "who owes me" rows entered with an expense. Rows left completely blank are ignored.
+ * The shares may add up to at most the expense (you can have paid it all for others).
+ */
+export function parseSplits(rows: { person: string; amount: string }[], expenseAmount: Centavos): { error: string } | { splits: Split[] } {
+  const filled = rows.filter((r) => r.person.trim() || r.amount.trim());
+  if (filled.length === 0) return { error: 'Add who owes you and how much.' };
+
+  const splits: Split[] = [];
+  for (const [i, row] of filled.entries()) {
+    const person = row.person.trim().replace(/\s+/g, ' ');
+    if (!person) return { error: `Add a name for person ${i + 1}.` };
+    if (person.length > MAX_PERSON_LENGTH) return { error: `Keep ${person.slice(0, 12)}… under ${MAX_PERSON_LENGTH} characters.` };
+    const amount = parsePeso(row.amount);
+    if (!amount) return { error: `Enter how much ${person} owes, above ₱0.` };
+    splits.push({ person, amount });
+  }
+
+  const total = splits.reduce((s, x) => s + x.amount, 0);
+  if (total > expenseAmount) {
+    return { error: `That's ${formatPeso(total)} owed, more than the ${formatPeso(expenseAmount)} you paid.` };
+  }
+  return { splits };
+}
+
+export interface PersonOwed {
+  /** Spelled the way it was most recently entered. */
+  person: string;
+  total: Centavos;
+  /** Open debts, oldest expense first. */
+  debts: Debt[];
+}
+
+const personKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** What each person still owes, biggest amount first. "Mia" and "mia " count as one person. Settled debts are ignored. */
+export function owedByPerson(debts: Debt[]): PersonOwed[] {
+  const open = debts.filter((d) => d.settledOn === null).sort((a, b) => a.expenseOn.localeCompare(b.expenseOn) || a.id.localeCompare(b.id));
+  const people = new Map<string, PersonOwed>();
+  for (const d of open) {
+    const key = personKey(d.person);
+    const entry = people.get(key) ?? { person: '', total: 0, debts: [] };
+    entry.person = d.person.trim().replace(/\s+/g, ' '); // debts run oldest to newest, so the latest spelling wins
+    entry.total += d.amount;
+    entry.debts.push(d);
+    people.set(key, entry);
+  }
+  return [...people.values()].sort((a, b) => b.total - a.total || a.person.localeCompare(b.person));
 }
 
 /* ---------- goals ---------- */

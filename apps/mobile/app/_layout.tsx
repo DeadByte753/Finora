@@ -42,6 +42,7 @@ function Gate() {
             <Stack.Screen name="add" options={{ presentation: 'modal' }} />
             <Stack.Screen name="bills" />
             <Stack.Screen name="recurring" />
+            <Stack.Screen name="owed" />
             <Stack.Screen name="edit" options={{ presentation: 'modal' }} />
             <Stack.Screen name="edit-wallet" options={{ presentation: 'modal' }} />
             <Stack.Screen name="edit-goal" options={{ presentation: 'modal' }} />

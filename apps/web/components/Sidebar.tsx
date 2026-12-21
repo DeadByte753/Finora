@@ -10,6 +10,7 @@ const NAV = [
   { href: '/wallets', label: 'Wallets', d: 'M20 7H5a2 2 0 0 1 0-4h13v4M3 5v14a2 2 0 0 0 2 2h15V7M16 14h.01' },
   { href: '/bills', label: 'Bills', d: 'M6 2h12v20l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6' },
   { href: '/recurring', label: 'Recurring', d: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3' },
+  { href: '/owed', label: 'Who owes me', d: 'M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20c0-3 3-5 6-5s6 2 6 5M14 15c3 0 8 1 8 5' },
   { href: '/budgets', label: 'Budgets', d: 'M21 12A9 9 0 1 1 12 3v9zM15 3.5A9 9 0 0 1 20.5 9H15z' },
   { href: '/savings', label: 'Savings goals', d: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 11.5v1' }
 ];

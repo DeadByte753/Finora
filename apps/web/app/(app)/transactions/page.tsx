@@ -5,6 +5,7 @@ import { formatDate, loadFinances, searchTransactions } from '@/lib/data';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Empty, PageHeader } from '@/components/ui';
 import { ActionButton, ActionForm } from '@/components/forms';
+import { SplitFields } from '@/components/SplitFields';
 import { addTransaction, deleteTransaction, updateTransaction } from '../actions';
 
 export const metadata: Metadata = { title: 'Transactions' };
@@ -136,6 +137,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
               <label htmlFor="note" className="px-label">Note (optional)</label>
               <input id="note" name="note" maxLength={120} className="px-input" />
             </div>
+            {newKind === 'expense' && <SplitFields />}
             <div className="flex flex-wrap gap-3 sm:col-span-2 lg:col-span-3">
               <button type="submit" className="px-btn px-btn-primary">{newKind === 'income' ? 'Add income' : 'Add expense'}</button>
               <Link href={`/transactions?new=${newKind === 'income' ? 'expense' : 'income'}#new`} className="px-btn">

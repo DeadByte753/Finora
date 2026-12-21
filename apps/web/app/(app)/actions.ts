@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { EXPENSE_CATEGORIES, FREQUENCIES, INCOME_CATEGORIES, expenseAlerts, kindOfCategory, parsePeso, periodRange, todayIn, type Category, type Transaction, type WalletKind } from '@finora/core';
+import { EXPENSE_CATEGORIES, FREQUENCIES, INCOME_CATEGORIES, expenseAlerts, formatPeso, kindOfCategory, parsePeso, parseSplits, periodRange, todayIn, type Category, type Transaction, type WalletKind } from '@finora/core';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@finora/core';
 import { createClient } from '@/lib/supabase/server';
@@ -77,10 +77,31 @@ export async function addTransaction(_p: FormState, f: FormData): Promise<FormSt
   const parsed = readTransaction(f);
   if ('error' in parsed) return parsed;
 
+  // "I paid for others": who owes how much. Checked before anything is saved.
+  let splits: { person: string; amount: number }[] = [];
+  if (parsed.fields.kind === 'expense' && f.get('split') === 'on') {
+    const names = f.getAll('splitPerson').map(String);
+    const owed = f.getAll('splitAmount').map(String);
+    const result = parseSplits(names.map((person, i) => ({ person, amount: owed[i] ?? '' })), parsed.fields.amount);
+    if ('error' in result) return result;
+    splits = result.splits;
+  }
+
   const supabase = await createClient();
   const warning = await budgetWarning(supabase, parsed.fields);
-  const { error } = await supabase.from('transactions').insert(parsed.fields);
+  const { data: saved, error } = await supabase.from('transactions').insert(parsed.fields).select('id').single();
   if (error) return { error: 'Couldn’t save that. ' + error.message };
+
+  if (splits.length) {
+    const { error: debtError } = await supabase.from('debts').insert(splits.map((s) => ({ transaction_id: saved.id, person: s.person, amount: s.amount })));
+    if (debtError) {
+      await supabase.from('transactions').delete().eq('id', saved.id); // don't keep an expense whose split failed
+      return { error: 'Couldn’t save who owes you, so nothing was added. ' + debtError.message };
+    }
+    const owedTotal = splits.reduce((s, x) => s + x.amount, 0);
+    const who = splits.length === 1 ? splits[0].person : `${splits.length} people`;
+    return done(`Expense added. ${who} owe${splits.length === 1 ? 's' : ''} you ${formatPeso(owedTotal)}.`, warning);
+  }
   return done(parsed.fields.kind === 'income' ? 'Income added.' : 'Expense added.', warning);
 }
 
@@ -393,4 +414,26 @@ export async function setRecurringActive(id: string, active: boolean): Promise<F
   if (error) return { error: error.message };
   if (!data?.length) return { error: 'That rule no longer exists.' };
   return done(active ? 'Resumed.' : 'Paused.');
+}
+
+/** Marks the ticked debts of one person settled and records the money as income in the chosen wallet. */
+export async function settleDebts(_p: FormState, f: FormData): Promise<FormState> {
+  const ids = f.getAll('debtId').map(String).filter(Boolean);
+  const walletId = str(f, 'walletId');
+  if (ids.length === 0) return { error: 'Tick at least one item to settle.' };
+  if (!walletId) return { error: 'Pick the wallet the money went into.' };
+
+  const supabase = await createClient();
+  const { data: total, error } = await supabase.rpc('settle_debts', { p_debt_ids: ids, p_wallet_id: walletId });
+  if (error) return { error: error.message };
+  return done(`Settled. ${formatPeso(Number(total))} added as income.`);
+}
+
+/** Stops tracking an open debt (for example one entered by mistake). No wallet changes. */
+export async function deleteDebt(id: string): Promise<FormState> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('debts').delete().eq('id', id).is('settled_on', null).select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That one is already settled or gone.' };
+  return done('Removed.');
 }

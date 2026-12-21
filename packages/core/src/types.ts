@@ -78,6 +78,18 @@ export interface RecurringRule {
   active: boolean;
 }
 
+/** Someone's share of an expense you paid for them. Open until `settledOn` is set. */
+export interface Debt {
+  id: string;
+  transactionId: string;
+  person: string;
+  amount: Centavos;
+  settledOn: ISODate | null;
+  /** The expense it came from. */
+  expenseTitle: string;
+  expenseOn: ISODate;
+}
+
 export interface Bill {
   id: string;
   name: string;

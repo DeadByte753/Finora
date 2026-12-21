@@ -11,13 +11,15 @@ import {
   formatPeso,
   goalPace,
   kindOfCategory,
+  owedByPerson,
+  parseSplits,
   parsePeso,
   periodRange,
   safeToSpend,
   spendingByCategory,
   todayIn
 } from '../src/finance.ts';
-import type { Bill, Transaction, Wallet } from '../src/types.ts';
+import type { Bill, Debt, Transaction, Wallet } from '../src/types.ts';
 
 const wallets: Wallet[] = [
   { id: 'cash', name: 'Cash', kind: 'cash', balance: 107100, spendable: true },
@@ -281,4 +283,40 @@ test('kindOfCategory tells income from expense categories', () => {
   assert.equal(kindOfCategory('Transportation'), 'expense');
   assert.equal(kindOfCategory('Others'), 'expense');
   assert.equal(kindOfCategory('Nonsense'), null);
+});
+
+const debt = (id: string, person: string, amount: number, expenseOn: string, settledOn: string | null = null): Debt =>
+  ({ id, transactionId: `t-${id}`, person, amount, settledOn, expenseTitle: 'Samgyup', expenseOn });
+
+test('parseSplits checks every row and the total', () => {
+  const ok = parseSplits([{ person: ' Mia ', amount: '200' }, { person: 'Ben', amount: '150.50' }, { person: '', amount: '' }], 60000);
+  assert.deepEqual(ok, { splits: [{ person: 'Mia', amount: 20000 }, { person: 'Ben', amount: 15050 }] });
+  // paying the whole expense for others is allowed
+  assert.deepEqual(parseSplits([{ person: 'Mia', amount: '600' }], 60000), { splits: [{ person: 'Mia', amount: 60000 }] });
+  assert.deepEqual(parseSplits([{ person: 'Mia', amount: '600.01' }], 60000), { error: "That's ₱600.01 owed, more than the ₱600.00 you paid." });
+  assert.deepEqual(parseSplits([], 60000), { error: 'Add who owes you and how much.' });
+  assert.deepEqual(parseSplits([{ person: '', amount: '100' }], 60000), { error: 'Add a name for person 1.' });
+  assert.deepEqual(parseSplits([{ person: 'Mia', amount: '' }], 60000), { error: 'Enter how much Mia owes, above ₱0.' });
+  assert.deepEqual(parseSplits([{ person: 'Mia', amount: '0' }], 60000), { error: 'Enter how much Mia owes, above ₱0.' });
+  assert.deepEqual(parseSplits([{ person: 'Mia', amount: 'abc' }], 60000), { error: 'Enter how much Mia owes, above ₱0.' });
+  assert.match((parseSplits([{ person: 'x'.repeat(41), amount: '1' }], 60000) as { error: string }).error, /under 40 characters/);
+  // inner spaces are tidied so "Mia   Cruz" is one name
+  assert.deepEqual(parseSplits([{ person: 'Mia   Cruz', amount: '1' }], 60000), { splits: [{ person: 'Mia Cruz', amount: 100 }] });
+});
+
+test('owedByPerson totals open debts per person, merging spellings and skipping settled ones', () => {
+  const list = owedByPerson([
+    debt('1', 'Mia', 20000, '2026-10-29'),
+    debt('2', 'Ben', 25000, '2026-10-29'),
+    debt('3', 'mia ', 15000, '2026-10-20'),
+    debt('4', 'Mia', 99999, '2026-10-01', '2026-10-05'), // already paid back
+    debt('5', 'Zoe', 25000, '2026-10-30')
+  ]);
+  assert.deepEqual(list.map((p) => [p.person, p.total, p.debts.map((d) => d.id)]), [
+    ['Mia', 35000, ['3', '1']], // newest spelling wins; oldest expense first
+    ['Ben', 25000, ['2']],      // ties break alphabetically
+    ['Zoe', 25000, ['5']]
+  ]);
+  assert.deepEqual(owedByPerson([]), []);
+  assert.deepEqual(owedByPerson([debt('9', 'Mia', 100, '2026-10-01', '2026-10-02')]), []);
 });

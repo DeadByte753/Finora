@@ -1,6 +1,6 @@
 import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { activeBudgetAlerts, addDays, allowancePlan, budgetStatus, formatPeso, safeToSpend } from '@finora/core';
+import { activeBudgetAlerts, addDays, allowancePlan, budgetStatus, owedByPerson, formatPeso, safeToSpend } from '@finora/core';
 import { shortDate, useFinances } from '@/lib/finances';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
@@ -42,6 +42,8 @@ export default function Home() {
 
   const next = data.nextAllowanceOn && data.nextAllowanceOn >= data.today ? data.nextAllowanceOn : addDays(data.today, 7);
   const safe = safeToSpend({ wallets: data.wallets, transactions: data.transactions, bills: data.bills, today: data.today, nextAllowanceOn: next });
+  const owed = owedByPerson(data.debts);
+  const owedTotal = owed.reduce((s, p) => s + p.total, 0);
   const plan = allowancePlan({ wallets: data.wallets, transactions: data.transactions, bills: data.bills, today: data.today, nextAllowanceOn: next });
   const alerts = activeBudgetAlerts(data.budgets.map((b) => budgetStatus(b, data.transactions, data.today)));
   const walletName = new Map(data.wallets.map((w) => [w.id, w.name]));
@@ -67,6 +69,15 @@ export default function Home() {
         <Btn title="Bills" style={{ flex: 1 }} onPress={() => router.push('/bills')} />
         <Btn title="Recurring" style={{ flex: 1 }} onPress={() => router.push('/recurring')} />
       </Row>
+
+      {owed.length > 0 && (
+        <Card index={3}>
+          <T muted>Who owes you</T>
+          <H size={14}>{formatPeso(owedTotal)}</H>
+          <T size={18}>from {owed.length} {owed.length === 1 ? 'person' : 'people'}: {owed.slice(0, 3).map((p) => p.person).join(', ')}{owed.length > 3 ? '…' : ''}</T>
+          <T size={18} style={{ color: colors.positive, textDecorationLine: 'underline' }} accessibilityRole="link" onPress={() => router.push('/owed')}>View and settle</T>
+        </Card>
+      )}
 
       <AllowancePlanner plan={plan} allowanceLabel={data.allowanceLabel} hasBills={safe.bills.length > 0} />
 

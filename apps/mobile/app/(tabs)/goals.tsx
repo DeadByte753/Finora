@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { router } from 'expo-router';
-import { formatPeso, goalPace, parsePeso } from '@finora/core';
+import { describeProjection, formatPeso, goalPace, goalProjection, parsePeso } from '@finora/core';
 import { shortDate, useFinances } from '@/lib/finances';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
@@ -48,10 +48,22 @@ export default function Goals() {
             <H size={11} style={{ color: colors.positive }}>{Math.round(p.pct)}%</H>
           </Row>
           <Bar pct={p.pct} label={`${p.goal.name} progress`} />
-          <T size={18}>
-            {formatPeso(p.goal.saved)} of {formatPeso(p.goal.target)}
-            {p.perWeek !== null ? ` · ${formatPeso(p.perWeek)}/week` : ` · ${formatPeso(p.remaining)} to go`}
-          </T>
+          <T size={18}>{formatPeso(p.goal.saved)} of {formatPeso(p.goal.target)} · {formatPeso(p.remaining)} to go</T>
+          {(() => {
+            const proj = goalProjection(p.goal, data.goalEntries.filter((e) => e.goalId === p.goal.id), data.today);
+            const say = describeProjection(proj, shortDate);
+            const good = proj.outlook === 'ahead' || proj.outlook === 'on-track';
+            const bg = good ? colors.okBg : proj.outlook === 'behind' ? colors.warnBg : proj.outlook === 'overdue' ? colors.overBg : undefined;
+            const fg = good ? colors.positive : proj.outlook === 'behind' ? colors.warn : proj.outlook === 'overdue' ? colors.over : colors.text;
+            return (
+              <View accessibilityLabel={`${p.goal.name} projection`} style={{ gap: 4, padding: 10, borderWidth: 2, borderColor: colors.outline, backgroundColor: bg }}>
+                <T style={{ color: fg }}>{say.headline}</T>
+                <T size={18}>{say.detail}</T>
+                {!!say.need && <T size={18}>{say.need}</T>}
+                {proj.paceDays > 0 && <T muted size={16}>Your pace: {formatPeso(proj.paceWeekly)} a week over the last {proj.paceDays} days.</T>}
+              </View>
+            );
+          })()}
           <TextInput
             accessibilityLabel={`Amount for ${p.goal.name}`}
             placeholder="Amount (₱)"

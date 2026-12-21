@@ -7,9 +7,11 @@ import {
   budgetStatus,
   changePct,
   crossedAlert,
+  describeProjection,
   expenseAlerts,
   formatPeso,
   goalPace,
+  goalProjection,
   kindOfCategory,
   owedByPerson,
   parseSplits,
@@ -19,7 +21,7 @@ import {
   spendingByCategory,
   todayIn
 } from '../src/finance.ts';
-import type { Bill, Debt, Transaction, Wallet } from '../src/types.ts';
+import type { Bill, Debt, Goal, Transaction, Wallet } from '../src/types.ts';
 
 const wallets: Wallet[] = [
   { id: 'cash', name: 'Cash', kind: 'cash', balance: 107100, spendable: true },
@@ -319,4 +321,150 @@ test('owedByPerson totals open debts per person, merging spellings and skipping 
   ]);
   assert.deepEqual(owedByPerson([]), []);
   assert.deepEqual(owedByPerson([debt('9', 'Mia', 100, '2026-10-01', '2026-10-02')]), []);
+});
+
+/* ---------- goal projections ---------- */
+
+const TODAY = '2026-10-31';
+const goalOf = (over: Partial<Goal> = {}): Goal => ({ id: 'g', name: 'Laptop', target: 100000, saved: 40000, targetDate: '2027-01-31', ...over });
+const dep = (occurredOn: string, amount: number, label = 'Deposit') => ({ amount, label, occurredOn });
+/** ₱100 every week for four weeks: the last 28 days, ₱400 in total. */
+const steady = [dep('2026-10-04', 10000), dep('2026-10-11', 10000), dep('2026-10-18', 10000), dep('2026-10-25', 10000)];
+
+test('goal projection: steady saving projects a finish date and compares it with the target date', () => {
+  const p = goalProjection(goalOf(), steady, TODAY);
+  assert.equal(p.paceDays, 28);
+  assert.equal(p.paceWeekly, 10000);
+  assert.equal(p.remaining, 60000);
+  assert.equal(p.projectedOn, '2026-12-12'); // 60,000 at 40,000 per 28 days is 42 days
+  assert.equal(p.daysAhead, 50);
+  assert.equal(p.outlook, 'ahead');
+  assert.equal(p.neededWeekly, 4565); // same as goalPace
+  assert.equal(p.extraWeekly, 0);
+});
+
+test('goal projection: behind a near target date, and how much more per week is needed', () => {
+  const p = goalProjection(goalOf({ targetDate: '2026-11-21' }), steady, TODAY);
+  assert.equal(p.projectedOn, '2026-12-12');
+  assert.equal(p.daysAhead, -21);
+  assert.equal(p.outlook, 'behind');
+  assert.equal(p.neededWeekly, 20000);
+  assert.equal(p.extraWeekly, 10000);
+});
+
+test('goal projection: within 6 days of the target date counts as on track', () => {
+  const outlook = (targetDate: string) => goalProjection(goalOf({ targetDate }), steady, TODAY).outlook;
+  assert.equal(outlook('2026-12-19'), 'ahead'); // 7 days early
+  assert.equal(outlook('2026-12-18'), 'on-track'); // 6 days early
+  assert.equal(outlook('2026-12-12'), 'on-track'); // exactly on the date
+  assert.equal(outlook('2026-12-06'), 'on-track'); // 6 days late
+  assert.equal(outlook('2026-12-05'), 'behind'); // 7 days late
+});
+
+test('goal projection: no deposits means no projection, but still says what is needed', () => {
+  const p = goalProjection(goalOf(), [], TODAY);
+  assert.equal(p.outlook, 'no-pace');
+  assert.equal(p.paceWeekly, 0);
+  assert.equal(p.paceDays, 0);
+  assert.equal(p.projectedOn, null);
+  assert.equal(p.daysAhead, null);
+  assert.equal(p.neededWeekly, 4565);
+  assert.equal(p.extraWeekly, 4565);
+  // without a target date there is nothing to compare against either
+  const open = goalProjection(goalOf({ targetDate: null }), [], TODAY);
+  assert.equal(open.outlook, 'no-pace');
+  assert.equal(open.neededWeekly, null);
+  assert.equal(open.extraWeekly, null);
+});
+
+test('goal projection: an already reached goal is simply reached', () => {
+  const full = goalProjection(goalOf({ saved: 100000 }), steady, TODAY);
+  assert.equal(full.outlook, 'reached');
+  assert.equal(full.projectedOn, null);
+  assert.equal(full.remaining, 0);
+  assert.equal(full.neededWeekly, 0);
+  assert.equal(full.extraWeekly, 0);
+  assert.equal(goalProjection(goalOf({ saved: 120000 }), [], TODAY).outlook, 'reached'); // saved more than the target
+  assert.equal(goalProjection(goalOf({ saved: 100000, targetDate: null }), [], TODAY).neededWeekly, null);
+  // reached beats overdue: finishing late is still finishing
+  assert.equal(goalProjection(goalOf({ saved: 100000, targetDate: '2026-10-01' }), [], TODAY).outlook, 'reached');
+});
+
+test('goal projection: no target date still projects a finish date', () => {
+  const p = goalProjection(goalOf({ targetDate: null }), steady, TODAY);
+  assert.equal(p.outlook, 'no-target');
+  assert.equal(p.projectedOn, '2026-12-12');
+  assert.equal(p.daysAhead, null);
+  assert.equal(p.neededWeekly, null);
+  assert.equal(p.extraWeekly, null);
+});
+
+test('goal projection: past the target date and not reached is overdue', () => {
+  const p = goalProjection(goalOf({ targetDate: '2026-10-20' }), steady, TODAY);
+  assert.equal(p.outlook, 'overdue');
+  assert.equal(p.projectedOn, '2026-12-12'); // still shows when it would finish
+  assert.equal(p.daysAhead, -53);
+  assert.equal(p.neededWeekly, 60000); // everything, right away
+  assert.equal(goalProjection(goalOf({ targetDate: '2026-10-20' }), [], TODAY).outlook, 'overdue');
+  assert.equal(goalProjection(goalOf({ targetDate: TODAY }), [], TODAY).outlook, 'no-pace'); // due today is not overdue yet
+});
+
+test('goal projection: the starting amount is not a savings habit', () => {
+  const onlyStart = [dep(TODAY, 500000, 'Starting amount')];
+  assert.equal(goalProjection(goalOf(), onlyStart, TODAY).outlook, 'no-pace');
+  const p = goalProjection(goalOf({ targetDate: null }), [dep(TODAY, 1000000, ' starting AMOUNT '), dep(TODAY, 7000)], TODAY);
+  assert.equal(p.paceWeekly, 7000); // only the real deposit counts
+  assert.equal(p.projectedOn, '2026-12-30'); // 60,000 at 7,000 a week
+});
+
+test('goal projection: a new goal is not over-extrapolated from one deposit', () => {
+  // A single deposit 3 days ago spreads over a minimum of 7 days, not 4.
+  assert.equal(goalProjection(goalOf(), [dep('2026-10-28', 3000)], TODAY).paceWeekly, 3000);
+  // A deposit 10 days ago has 11 days of history (inclusive).
+  const p = goalProjection(goalOf(), [dep('2026-10-21', 5000)], TODAY);
+  assert.equal(p.paceDays, 11);
+  assert.equal(p.paceWeekly, 3182);
+});
+
+test('goal projection: withdrawals reduce the pace and can cancel it', () => {
+  assert.equal(goalProjection(goalOf(), [dep('2026-10-25', 10000), dep('2026-10-28', -10000, 'Withdrawal')], TODAY).outlook, 'no-pace');
+  assert.equal(goalProjection(goalOf(), [dep('2026-10-25', 10000), dep('2026-10-28', -4000, 'Withdrawal')], TODAY).paceWeekly, 6000);
+  assert.equal(goalProjection(goalOf(), [dep('2026-10-25', 3000), dep('2026-10-28', -8000, 'Withdrawal')], TODAY).paceWeekly, 0); // net negative
+});
+
+test('goal projection: only the last 28 days count, and future entries are ignored', () => {
+  assert.equal(goalProjection(goalOf(), [dep('2026-09-01', 50000)], TODAY).outlook, 'no-pace'); // nothing recent
+  assert.equal(goalProjection(goalOf(), [dep('2026-10-03', 50000)], TODAY).outlook, 'no-pace'); // day 29: just outside
+  assert.equal(goalProjection(goalOf(), [dep('2026-10-04', 7000)], TODAY).paceWeekly, 1750); // day 28: inside
+  // an old goal with one recent deposit spreads it across the whole 28 days
+  assert.equal(goalProjection(goalOf(), [dep('2026-09-01', 50000), dep('2026-10-25', 7000)], TODAY).paceWeekly, 1750);
+  assert.equal(goalProjection(goalOf(), [dep('2026-11-05', 50000)], TODAY).outlook, 'no-pace');
+});
+
+test('goal projection: a pace too slow to finish in ten years has no date', () => {
+  const p = goalProjection(goalOf({ target: 1_000_000_000, saved: 0 }), [dep(TODAY, 100)], TODAY);
+  assert.equal(p.paceWeekly, 100);
+  assert.equal(p.projectedOn, null);
+  assert.equal(p.outlook, 'no-pace');
+  assert.deepEqual(describeProjection(p, (d) => d), { headline: 'Too slow to finish soon', detail: 'At ₱1.00 a week this would take over 10 years.', need: "To hit 2027-01-31 you'd need ₱760,869.57 a week, ₱760,868.57 more than you save now." });
+});
+
+test('describeProjection words each outlook', () => {
+  const say = (goal: Goal, entries = steady) => describeProjection(goalProjection(goal, entries, TODAY), (d) => d);
+  assert.deepEqual(say(goalOf()), {
+    headline: 'On pace for 2026-12-12',
+    detail: '7 weeks ahead of your target date. Saving ₱100.00 a week.',
+    need: "To hit 2027-01-31 you'd need ₱45.65 a week."
+  });
+  assert.deepEqual(say(goalOf({ targetDate: '2026-11-21' })), {
+    headline: 'On pace for 2026-12-12',
+    detail: '3 weeks behind your target date. Saving ₱100.00 a week.',
+    need: "To hit 2026-11-21 you'd need ₱200.00 a week, ₱100.00 more than you save now."
+  });
+  assert.equal(say(goalOf({ targetDate: '2026-12-14' })).detail, 'About on your target date. Saving ₱100.00 a week.');
+  assert.deepEqual(say(goalOf({ targetDate: null })), { headline: 'On pace for 2026-12-12', detail: "Saving ₱100.00 a week. Set a target date to see if you're on time.", need: null });
+  assert.deepEqual(say(goalOf(), []), { headline: 'No deposits lately', detail: 'Deposit regularly and Finora will estimate when you will reach it.', need: "To hit 2027-01-31 you'd need ₱45.65 a week." });
+  assert.deepEqual(say(goalOf({ saved: 100000 })), { headline: 'Goal reached', detail: 'You saved it all. Nice one!', need: null });
+  assert.deepEqual(say(goalOf({ targetDate: '2026-10-20' })), { headline: 'Past your target date', detail: "At your pace you'd finish 2026-12-12.", need: '₱600.00 still to go.' });
+  assert.equal(say(goalOf({ targetDate: '2026-10-20' }), []).detail, 'Add a deposit to get it moving again.');
 });

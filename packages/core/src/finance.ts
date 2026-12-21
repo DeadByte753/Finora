@@ -418,6 +418,126 @@ export function goalPace(goal: Goal, today: ISODate): GoalPace {
   return { goal, remaining, pct, reached, daysLeft, perWeek: reached ? 0 : Math.round(remaining / weeks) };
 }
 
+/* ---------- goal projections ---------- */
+
+/** A deposit (positive) or withdrawal (negative) on a savings goal. */
+export interface SavingsEntry {
+  amount: Centavos;
+  label?: string;
+  occurredOn: ISODate;
+}
+
+export type GoalOutlook = 'reached' | 'overdue' | 'no-pace' | 'ahead' | 'on-track' | 'behind' | 'no-target';
+
+/** Pace comes from this many recent days (4 weeks). */
+export const PACE_WINDOW_DAYS = 28;
+/** Projections further out than this (about 10 years) are shown as "too slow". */
+export const MAX_PROJECTION_DAYS = 3650;
+/** Finishing within this many days of the target date, either side, counts as on track. */
+export const ON_TRACK_DAYS = 6;
+
+export interface GoalProjection {
+  goal: Goal;
+  outlook: GoalOutlook;
+  remaining: Centavos;
+  /** Net amount saved per week at the recent pace; 0 when there is none. */
+  paceWeekly: Centavos;
+  /** How many days of history the pace is based on (7 to 28); 0 when there is no pace. */
+  paceDays: number;
+  /** When the goal is reached at the current pace, or null (no pace, or more than about 10 years away). */
+  projectedOn: ISODate | null;
+  /** Days between the projected finish and the target date: positive is early, negative is late. */
+  daysAhead: number | null;
+  /** Per week needed to reach the target date; null without a target date. Same figure as goalPace. */
+  neededWeekly: Centavos | null;
+  /** How much more per week than the current pace is needed (0 if the pace is enough). */
+  extraWeekly: Centavos | null;
+}
+
+/** The opening balance entered when a goal is created is not a savings habit, so it doesn't count toward the pace. */
+const isStartingAmount = (label?: string) => label?.trim().toLowerCase() === 'starting amount';
+
+/**
+ * Estimates when a goal is reached at the current pace. The pace is the net amount saved over the last
+ * 28 days, divided by the days it covers: a newer goal uses the days since its first deposit, but never
+ * fewer than 7, so one deposit doesn't look like a huge weekly habit. Pass only this goal's entries.
+ */
+export function goalProjection(goal: Goal, entries: SavingsEntry[], today: ISODate): GoalProjection {
+  const pace = goalPace(goal, today);
+  const { remaining } = pace;
+
+  const counted = entries.filter((e) => !isStartingAmount(e.label) && e.occurredOn <= today);
+  const first = counted.reduce<ISODate | null>((min, e) => (min === null || e.occurredOn < min ? e.occurredOn : min), null);
+  const windowStart = addDays(today, -(PACE_WINDOW_DAYS - 1));
+  const net = counted.filter((e) => e.occurredOn >= windowStart).reduce((sum, e) => sum + e.amount, 0);
+
+  const hasPace = first !== null && net > 0;
+  const paceDays = hasPace ? Math.min(PACE_WINDOW_DAYS, Math.max(7, daysBetween(first, today) + 1)) : 0;
+  const paceWeekly = hasPace ? Math.round((net * 7) / paceDays) : 0;
+
+  let projectedOn: ISODate | null = null;
+  if (hasPace && remaining > 0) {
+    const days = Math.ceil((remaining * paceDays) / net);
+    if (days <= MAX_PROJECTION_DAYS) projectedOn = addDays(today, days);
+  }
+  const daysAhead = projectedOn && goal.targetDate ? daysBetween(projectedOn, goal.targetDate) : null;
+
+  const neededWeekly = pace.perWeek;
+  const extraWeekly = neededWeekly === null ? null : Math.max(0, neededWeekly - paceWeekly);
+  const base = { goal, remaining, paceWeekly, paceDays, projectedOn, daysAhead, neededWeekly, extraWeekly };
+
+  if (pace.reached) return { ...base, outlook: 'reached' };
+  if (goal.targetDate && goal.targetDate < today) return { ...base, outlook: 'overdue' };
+  if (projectedOn === null) return { ...base, outlook: 'no-pace' };
+  if (daysAhead === null) return { ...base, outlook: 'no-target' };
+  if (daysAhead > ON_TRACK_DAYS) return { ...base, outlook: 'ahead' };
+  if (daysAhead < -ON_TRACK_DAYS) return { ...base, outlook: 'behind' };
+  return { ...base, outlook: 'on-track' };
+}
+
+function spanText(days: number): string {
+  if (days < 14) return `${days} ${days === 1 ? 'day' : 'days'}`;
+  const weeks = Math.round(days / 7);
+  return weeks < 9 ? `${weeks} weeks` : `${Math.round(days / 30)} months`;
+}
+
+/** Plain-language lines for a goal card. `fmt` formats a date the way the platform shows dates. */
+export function describeProjection(p: GoalProjection, fmt: (d: ISODate) => string): { headline: string; detail: string; need: string | null } {
+  const target = p.goal.targetDate;
+  const weekly = (n: number) => `${formatPeso(n)} a week`;
+
+  let need: string | null = null;
+  if (p.outlook !== 'reached' && target && p.neededWeekly !== null && p.neededWeekly > 0) {
+    need =
+      p.outlook === 'overdue'
+        ? `${formatPeso(p.remaining)} still to go.`
+        : `To hit ${fmt(target)} you'd need ${weekly(p.neededWeekly)}${p.paceWeekly > 0 && p.extraWeekly ? `, ${formatPeso(p.extraWeekly)} more than you save now` : ''}.`;
+  }
+
+  switch (p.outlook) {
+    case 'reached':
+      return { headline: 'Goal reached', detail: 'You saved it all. Nice one!', need: null };
+    case 'overdue':
+      return {
+        headline: 'Past your target date',
+        detail: p.projectedOn ? `At your pace you'd finish ${fmt(p.projectedOn)}.` : 'Add a deposit to get it moving again.',
+        need
+      };
+    case 'no-pace':
+      return p.paceWeekly > 0
+        ? { headline: 'Too slow to finish soon', detail: `At ${weekly(p.paceWeekly)} this would take over 10 years.`, need }
+        : { headline: 'No deposits lately', detail: 'Deposit regularly and Finora will estimate when you will reach it.', need };
+    case 'no-target':
+      return { headline: `On pace for ${fmt(p.projectedOn!)}`, detail: `Saving ${weekly(p.paceWeekly)}. Set a target date to see if you're on time.`, need };
+    case 'ahead':
+      return { headline: `On pace for ${fmt(p.projectedOn!)}`, detail: `${spanText(p.daysAhead!)} ahead of your target date. Saving ${weekly(p.paceWeekly)}.`, need };
+    case 'on-track':
+      return { headline: `On pace for ${fmt(p.projectedOn!)}`, detail: `About on your target date. Saving ${weekly(p.paceWeekly)}.`, need };
+    case 'behind':
+      return { headline: `On pace for ${fmt(p.projectedOn!)}`, detail: `${spanText(-p.daysAhead!)} behind your target date. Saving ${weekly(p.paceWeekly)}.`, need };
+  }
+}
+
 /* ---------- reports ---------- */
 
 export interface CategorySlice {

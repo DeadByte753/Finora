@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { formatPeso, goalPace } from '@finora/core';
+import { describeProjection, formatPeso, goalPace, goalProjection, type GoalOutlook } from '@finora/core';
 import { formatDate, loadFinances } from '@/lib/data';
 import { CountUp } from '@/components/CountUp';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -9,6 +9,16 @@ import { ActionForm, ConfirmButton } from '@/components/forms';
 import { addGoal, deleteGoal, goalEntry, updateGoal } from '../actions';
 
 export const metadata: Metadata = { title: 'Savings goals' };
+
+const OUTLOOK: Record<GoalOutlook, { tag: string; cls: string }> = {
+  ahead: { tag: 'Ahead', cls: 'bg-ok-bg text-positive' },
+  'on-track': { tag: 'On track', cls: 'bg-ok-bg text-positive' },
+  behind: { tag: 'Behind', cls: 'bg-warn-bg text-warn' },
+  overdue: { tag: 'Overdue', cls: 'bg-over-bg text-over' },
+  'no-pace': { tag: 'No pace yet', cls: 'bg-surface-alt text-ink' },
+  'no-target': { tag: 'Projected', cls: 'bg-surface-alt text-ink' },
+  reached: { tag: 'Reached', cls: 'bg-ok-bg text-positive' }
+};
 
 export default async function Savings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
@@ -71,12 +81,23 @@ export default async function Savings({ searchParams }: { searchParams: Promise<
             </div>
             <p><span className="px-money text-[18px]">{formatPeso(p.goal.saved)}</span> <span className="text-muted">of {formatPeso(p.goal.target)}</span></p>
             <Bar pct={p.pct} label={`${p.goal.name} progress`} />
-            <p>
-              {formatPeso(p.remaining)} to go
-              {p.perWeek !== null && p.daysLeft !== null && (
-                <> · about {formatPeso(p.perWeek)}/week for {p.daysLeft} more {p.daysLeft === 1 ? 'day' : 'days'}</>
-              )}
-            </p>
+            <p>{formatPeso(p.remaining)} to go</p>
+            {(() => {
+              const proj = goalProjection(p.goal, f.goalEntries.filter((e) => e.goalId === p.goal.id), f.today);
+              const say = describeProjection(proj, (d) => formatDate(d));
+              const o = OUTLOOK[proj.outlook];
+              return (
+                <div className="flex flex-col gap-1 bg-surface-alt p-3" aria-label={`${p.goal.name} projection`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold">{say.headline}</span>
+                    <span className={`px-tag ${o.cls}`}>{o.tag}</span>
+                  </div>
+                  <p>{say.detail}</p>
+                  {say.need && <p className="text-ink">{say.need}</p>}
+                  {proj.paceDays > 0 && <p className="text-muted">Your pace: {formatPeso(proj.paceWeekly)} a week over the last {proj.paceDays} days.</p>}
+                </div>
+              );
+            })()}
             <ActionForm action={goalEntry} className="flex flex-col gap-3 border-t-2 border-dashed border-track pt-3">
               <input type="hidden" name="goalId" value={p.goal.id} />
               <input type="hidden" name="saved" value={p.goal.saved} />

@@ -12,6 +12,8 @@ export interface Finances {
   transfers: { id: string; from: string; to: string; amount: number; note: string | null; occurredOn: string }[];
   budgets: Budget[];
   goals: Goal[];
+  /** Every deposit and withdrawal on your goals, newest first. */
+  goalEntries: { id: string; goalId: string; amount: number; label: string; occurredOn: string }[];
   bills: Bill[];
   recurring: RecurringRule[];
   recurringError: string | null;
@@ -41,13 +43,14 @@ async function fetchAll(): Promise<Finances> {
     /* ignore */
   }
 
-  const [profile, wallets, txs, transfers, budgets, goals, bills, rules, debtRows] = await Promise.all([
+  const [profile, wallets, txs, transfers, budgets, goals, entries, bills, rules, debtRows] = await Promise.all([
     supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle(),
     supabase.from('wallets').select('*').order('created_at'),
     supabase.from('transactions').select('*').order('occurred_on', { ascending: false }).order('created_at', { ascending: false }).limit(500),
     supabase.from('transfers').select('*').order('occurred_on', { ascending: false }).limit(50),
     supabase.from('budgets').select('*').order('created_at'),
     supabase.from('goals').select('*').order('created_at'),
+    supabase.from('goal_entries').select('*').order('occurred_on', { ascending: false }),
     supabase.from('bills').select('*').order('due_on'),
     supabase.from('recurring_rules').select('*').order('created_at'),
     supabase.from('debts').select('*').order('created_at')
@@ -63,7 +66,7 @@ async function fetchAll(): Promise<Finances> {
       .in('id', [...new Set(debtList.map((d) => d.transaction_id))]);
     for (const t of found ?? []) parents.set(t.id, t);
   }
-  const err = [profile, wallets, txs, transfers, budgets, goals, bills].find((r) => r.error)?.error;
+  const err = [profile, wallets, txs, transfers, budgets, goals, entries, bills].find((r) => r.error)?.error;
   if (err) throw new Error(err.message);
 
   const p = profile.data;
@@ -86,6 +89,7 @@ async function fetchAll(): Promise<Finances> {
     transfers: (transfers.data ?? []).map((t) => ({ id: t.id, from: t.from_wallet, to: t.to_wallet, amount: Number(t.amount), note: t.note, occurredOn: t.occurred_on })),
     budgets: (budgets.data ?? []).map((b) => ({ id: b.id, category: b.category as Category, period: b.period, limit: Number(b.limit_amount) })),
     goals: (goals.data ?? []).map((g) => ({ id: g.id, name: g.name, target: Number(g.target), saved: Number(g.saved), targetDate: g.target_date })),
+    goalEntries: (entries.data ?? []).map((e) => ({ id: e.id, goalId: e.goal_id, amount: Number(e.amount), label: e.label, occurredOn: e.occurred_on })),
     bills: (bills.data ?? []).map((b) => ({ id: b.id, name: b.name, amount: Number(b.amount), dueOn: b.due_on })),
     recurring: (rules.data ?? []).map((r) => ({
       id: r.id,

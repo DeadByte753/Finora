@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, parsePeso, type WalletKind } from '@finora/core';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, parsePeso, todayIn, type WalletKind } from '@finora/core';
 import { createClient } from '@/lib/supabase/server';
 
 export type FormState = { error?: string; ok?: string };
@@ -154,4 +154,60 @@ export async function setNextAllowance(_p: FormState, f: FormData): Promise<Form
   const { error } = await supabase.from('profiles').update({ next_allowance_on: date }).eq('user_id', user.id);
   if (error) return { error: error.message };
   return done('Allowance date saved.');
+}
+
+export async function addBill(_p: FormState, f: FormData): Promise<FormState> {
+  const name = str(f, 'name');
+  const amount = parsePeso(str(f, 'amount'));
+  const dueOn = str(f, 'dueOn');
+  if (!name) return { error: 'Name the bill, like "Phone load".' };
+  if (!amount) return { error: 'Enter an amount above ₱0.' };
+  if (!isDate(dueOn)) return { error: 'Pick a due date.' };
+
+  const supabase = await createClient();
+  const { error } = await supabase.from('bills').insert({ name, amount, due_on: dueOn });
+  if (error) return { error: error.message };
+  return done('Bill added.');
+}
+
+export async function deleteBill(id: string) {
+  const supabase = await createClient();
+  await supabase.from('bills').delete().eq('id', id);
+  revalidatePath('/', 'layout');
+}
+
+/** Records the bill as an expense from the chosen wallet, then removes the bill. */
+export async function markBillPaid(_p: FormState, f: FormData): Promise<FormState> {
+  const billId = str(f, 'billId');
+  const walletId = str(f, 'walletId');
+  if (!billId) return { error: 'Bill not found.' };
+  if (!walletId) return { error: 'Pick the wallet you paid from.' };
+
+  const supabase = await createClient();
+  const { data: bill, error: findError } = await supabase.from('bills').select('*').eq('id', billId).maybeSingle();
+  if (findError) return { error: findError.message };
+  if (!bill) return { error: 'That bill is already gone.' };
+
+  const { data: profile } = await supabase.from('profiles').select('time_zone').maybeSingle();
+  const { data: tx, error: txError } = await supabase
+    .from('transactions')
+    .insert({
+      kind: 'expense',
+      category: 'Others',
+      amount: Number(bill.amount),
+      title: bill.name.slice(0, 80),
+      note: 'Bill paid',
+      occurred_on: todayIn(profile?.time_zone ?? 'Asia/Manila'),
+      wallet_id: walletId
+    })
+    .select('id')
+    .single();
+  if (txError) return { error: 'Couldn’t record the payment. ' + txError.message };
+
+  const { error: delError } = await supabase.from('bills').delete().eq('id', billId);
+  if (delError) {
+    await supabase.from('transactions').delete().eq('id', tx.id); // roll back so it isn't paid twice
+    return { error: 'Couldn’t clear the bill. ' + delError.message };
+  }
+  return done('Bill paid and recorded.');
 }

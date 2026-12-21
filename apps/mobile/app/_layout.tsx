@@ -40,6 +40,7 @@ function Gate() {
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="add" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="bills" />
             <Stack.Screen name="login" />
           </Stack>
         </FinancesProvider>

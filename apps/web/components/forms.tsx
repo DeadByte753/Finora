@@ -20,6 +20,11 @@ export function ActionForm({ action, children, className = '' }: { action: Actio
       <p aria-live="polite" className={`min-h-[1.5em] ${state.error ? 'text-over' : 'text-positive'}`}>
         {state.error ?? state.ok ?? ''}
       </p>
+      {state.warning && (
+        <p role="alert" className="mt-1 bg-warn-bg p-3 text-warn">
+          <b>Budget alert:</b> {state.warning}
+        </p>
+      )}
     </form>
   );
 }

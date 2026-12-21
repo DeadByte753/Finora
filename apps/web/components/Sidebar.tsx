@@ -13,7 +13,7 @@ const NAV = [
   { href: '/savings', label: 'Savings goals', d: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 11.5v1' }
 ];
 
-export function Sidebar({ name, school, signOut }: { name: string; school: string; signOut: () => Promise<void> }) {
+export function Sidebar({ name, school, signOut, budgetAlerts = 0 }: { name: string; school: string; signOut: () => Promise<void>; budgetAlerts?: number }) {
   const path = usePathname();
   const initials = name
     .split(/\s+/)
@@ -41,6 +41,12 @@ export function Sidebar({ name, school, signOut }: { name: string; school: strin
                   <path d={n.d} />
                 </svg>
                 <span>{n.label}</span>
+                {n.href === '/budgets' && budgetAlerts > 0 && (
+                  <span className="ml-auto min-w-[24px] bg-over px-1.5 text-center text-[16px] text-white">
+                    {budgetAlerts}
+                    <span className="sr-only"> budget {budgetAlerts === 1 ? 'alert' : 'alerts'}</span>
+                  </span>
+                )}
                 {active && <span className="ml-auto hidden h-2 w-2 bg-navy-900 [animation:fx-blink_1s_steps(1)_infinite] lg:block" />}
               </Link>
             </li>

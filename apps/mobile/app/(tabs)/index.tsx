@@ -1,6 +1,6 @@
 import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { addDays, allowancePlan, budgetStatus, formatPeso, safeToSpend } from '@finora/core';
+import { activeBudgetAlerts, addDays, allowancePlan, budgetStatus, formatPeso, safeToSpend } from '@finora/core';
 import { shortDate, useFinances } from '@/lib/finances';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
@@ -43,7 +43,7 @@ export default function Home() {
   const next = data.nextAllowanceOn && data.nextAllowanceOn >= data.today ? data.nextAllowanceOn : addDays(data.today, 7);
   const safe = safeToSpend({ wallets: data.wallets, transactions: data.transactions, bills: data.bills, today: data.today, nextAllowanceOn: next });
   const plan = allowancePlan({ wallets: data.wallets, transactions: data.transactions, bills: data.bills, today: data.today, nextAllowanceOn: next });
-  const over = data.budgets.map((b) => budgetStatus(b, data.transactions, data.today)).filter((b) => b.state === 'over');
+  const alerts = activeBudgetAlerts(data.budgets.map((b) => budgetStatus(b, data.transactions, data.today)));
   const walletName = new Map(data.wallets.map((w) => [w.id, w.name]));
 
   return (
@@ -79,12 +79,11 @@ export default function Home() {
         ))}
       </ScrollView>
 
-      {over.map((b) => (
-        <Card key={b.budget.id} index={4} style={{ backgroundColor: colors.overBg }}>
-          <T style={{ color: colors.over }}>Over your {b.budget.category} budget</T>
-          <T size={18}>
-            {formatPeso(b.spent)} spent against a {formatPeso(b.budget.limit)} {b.budget.period} limit.
-          </T>
+      {alerts.map((a) => (
+        <Card key={a.status.budget.id} index={4} style={{ backgroundColor: a.kind === 'near' ? colors.warnBg : colors.overBg }}>
+          <T accessibilityRole="alert" style={{ color: a.kind === 'near' ? colors.warn : colors.over }}>{a.kind === 'near' ? '⚠ ' : '⛔ '}{a.title}</T>
+          <T size={18}>{a.message}</T>
+          <T size={18} style={{ color: colors.positive, textDecorationLine: 'underline' }} accessibilityRole="link" onPress={() => router.push('/budgets')}>View budgets</T>
         </Card>
       ))}
 

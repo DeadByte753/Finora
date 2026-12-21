@@ -1,4 +1,6 @@
 import { Tabs } from 'expo-router';
+import { activeBudgetAlerts, budgetStatus } from '@finora/core';
+import { useFinances } from '@/lib/finances';
 import { View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { fonts, useTheme } from '@/lib/theme';
@@ -13,6 +15,8 @@ const ICONS: Record<string, string> = {
 
 export default function TabsLayout() {
   const { colors } = useTheme();
+  const { data } = useFinances();
+  const alertCount = data ? activeBudgetAlerts(data.budgets.map((b) => budgetStatus(b, data.transactions, data.today))).length : 0;
   return (
     <Tabs
       screenOptions={({ route }) => ({
@@ -33,7 +37,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Home' }} />
       <Tabs.Screen name="activity" options={{ title: 'Activity' }} />
       <Tabs.Screen name="wallets" options={{ title: 'Wallets' }} />
-      <Tabs.Screen name="budgets" options={{ title: 'Budgets' }} />
+      <Tabs.Screen name="budgets" options={{ title: 'Budgets', tabBarBadge: alertCount > 0 ? alertCount : undefined, tabBarBadgeStyle: { backgroundColor: colors.over, color: '#FFFFFF' } }} />
       <Tabs.Screen name="goals" options={{ title: 'Goals' }} />
     </Tabs>
   );

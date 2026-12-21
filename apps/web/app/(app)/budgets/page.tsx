@@ -26,13 +26,13 @@ export default async function Budgets() {
         <div className="px-card"><p className="text-muted">Active budgets</p><p className="px-money mt-2 text-[17px]">{rows.length}</p></div>
         <div className="px-card"><p className="text-muted">Total limits</p><p className="px-money mt-2 text-[17px]">{formatPeso(limits)}</p></div>
         <div className="px-card"><p className="text-muted">Spent so far</p><p className="px-money mt-2 text-[17px]">{formatPeso(spent)}</p>{limits > 0 && <p className="text-muted">{Math.round((spent / limits) * 100)}% of limits</p>}</div>
-        <div className={`px-card ${attention ? 'bg-over-bg' : ''}`}><p className={attention ? 'text-over' : 'text-muted'}>Need attention</p><p className={`px-money mt-2 text-[17px] ${attention ? 'text-over' : ''}`}>{attention}</p><p className="text-muted">At 75% or more</p></div>
+        <div className={`px-card ${attention ? 'bg-over-bg' : ''}`}><p className={attention ? 'text-over' : 'text-muted'}>Need attention</p><p className={`px-money mt-2 text-[17px] ${attention ? 'text-over' : ''}`}>{attention}</p><p className="text-muted">At 80% or more</p></div>
       </section>
 
       <section className="stagger grid gap-5 md:grid-cols-2">
         {rows.length === 0 && <Empty>No budgets yet. Add one below.</Empty>}
         {rows.map((r) => {
-          const s = stateStyle[r.state];
+          const s = { ...stateStyle[r.state], state: r.state };
           return (
             <div key={r.budget.id} className="px-card flex flex-col gap-3">
               <div className="flex items-start justify-between gap-3">
@@ -40,7 +40,7 @@ export default async function Budgets() {
                   <h2 className="text-[13px]">{r.budget.category}</h2>
                   <p className="mt-1 text-muted capitalize">{r.budget.period} · {formatDate(r.start, { month: 'short', day: 'numeric' })} – {formatDate(r.end, { month: 'short', day: 'numeric' })}</p>
                 </div>
-                <span className={`px-tag ${s.cls}`}>{s.tag}</span>
+                <span className={`px-tag ${s.cls}`}>{s.state === 'warning' ? `${Math.floor(r.pct)}% used` : s.tag}</span>
               </div>
               <p><span className="px-money text-[18px]">{formatPeso(r.spent)}</span> <span className="text-muted">of {formatPeso(r.budget.limit)}</span></p>
               <Bar pct={r.pct} color={s.bar} label={`${r.budget.category} budget used`} />

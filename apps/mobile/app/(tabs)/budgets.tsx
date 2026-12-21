@@ -13,8 +13,9 @@ export default function Budgets() {
   const spent = rows.reduce((s, r) => s + r.spent, 0);
   const attention = rows.filter((r) => r.state !== 'ok').length;
   const tone = {
-    over: { tag: 'Over', bg: colors.overBg, fg: colors.over, bar: '#EA580C' },
+    over: { tag: 'Over budget', bg: colors.overBg, fg: colors.over, bar: '#EA580C' },
     warning: { tag: 'Near limit', bg: colors.warnBg, fg: colors.warn, bar: '#F59E0B' },
+    limit: { tag: 'Limit reached', bg: colors.overBg, fg: colors.over, bar: '#EA580C' },
     ok: { tag: 'On track', bg: colors.okBg, fg: colors.positive, bar: '#10B981' }
   } as const;
 
@@ -34,7 +35,7 @@ export default function Budgets() {
           <Card key={r.budget.id} index={i + 1}>
             <Row style={{ justifyContent: 'space-between' }}>
               <T size={22}>{r.budget.category}</T>
-              <T size={16} style={{ color: t.fg, backgroundColor: t.bg, borderWidth: 2, borderColor: colors.outline, paddingHorizontal: 6 }}>{t.tag}</T>
+              <T size={16} style={{ color: t.fg, backgroundColor: t.bg, borderWidth: 2, borderColor: colors.outline, paddingHorizontal: 6 }}>{r.state === 'warning' ? `${Math.floor(r.pct)}% used` : t.tag}</T>
             </Row>
             <T muted size={16}>{r.budget.period === 'weekly' ? 'Weekly' : 'Monthly'} · {shortDate(r.start)} – {shortDate(r.end)}</T>
             <Bar pct={r.pct} color={t.bar} label={`${r.budget.category} budget used`} />
@@ -47,7 +48,7 @@ export default function Budgets() {
           </Card>
         );
       })}
-      <T muted size={17}>Alerts at 75%, 90% and over 100%.</T>
+      <T muted size={17}>Alerts at 80% and 100% of each limit.</T>
     </Screen>
   );
 }

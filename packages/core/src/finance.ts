@@ -212,7 +212,8 @@ export function allowancePlan(input: {
 
 /* ---------- budgets ---------- */
 
-export type BudgetState = 'ok' | 'warning' | 'over';
+/** ok under 80%, warning from 80%, limit at exactly 100%, over above 100%. */
+export type BudgetState = 'ok' | 'warning' | 'limit' | 'over';
 
 export interface BudgetStatus {
   budget: Budget;
@@ -220,29 +221,112 @@ export interface BudgetStatus {
   end: ISODate;
   spent: Centavos;
   remaining: Centavos;
-  /** 0-100+, unrounded. */
+  /** 0-100+, unrounded. For display only: thresholds use exact integer math. */
   pct: number;
   state: BudgetState;
 }
 
-/** Alerts fire at these percentages of a budget. */
-export const BUDGET_ALERTS = [75, 90, 100] as const;
+/** Alerts fire when spending first reaches these percentages of a budget's limit. */
+export const BUDGET_ALERTS = [80, 100] as const;
+export type BudgetAlertLevel = (typeof BUDGET_ALERTS)[number];
+
+/** True when `spent` is at least `percent`% of `limit`, with no floating-point rounding. */
+function reaches(spent: Centavos, limit: Centavos, percent: number): boolean {
+  return limit === 0 ? spent > 0 : spent * 100 >= limit * percent;
+}
+
+function statusFor(budget: Budget, start: ISODate, end: ISODate, spent: Centavos): BudgetStatus {
+  const pct = budget.limit === 0 ? (spent > 0 ? 100 : 0) : (spent / budget.limit) * 100;
+  const state: BudgetState =
+    budget.limit === 0
+      ? spent > 0 ? 'over' : 'ok'
+      : spent > budget.limit ? 'over' : spent === budget.limit ? 'limit' : reaches(spent, budget.limit, 80) ? 'warning' : 'ok';
+  return { budget, start, end, spent, remaining: budget.limit - spent, pct, state };
+}
 
 export function budgetStatus(budget: Budget, transactions: Transaction[], today: ISODate): BudgetStatus {
   const { start, end } = periodRange(budget.period, today);
   const spent = transactions
     .filter((t) => t.kind === 'expense' && t.category === budget.category && inRange(t.occurredOn, start, end))
     .reduce((s, t) => s + t.amount, 0);
-  const pct = budget.limit === 0 ? (spent > 0 ? 100 : 0) : (spent / budget.limit) * 100;
-  const state: BudgetState = pct > 100 ? 'over' : pct >= 75 ? 'warning' : 'ok';
-  return { budget, start, end, spent, remaining: budget.limit - spent, pct, state };
+  return statusFor(budget, start, end, spent);
 }
 
-/** Highest alert threshold newly crossed by adding `amount`, or null. */
-export function crossedAlert(before: BudgetStatus, amount: Centavos): number | null {
-  const after = before.budget.limit === 0 ? 100 : ((before.spent + amount) / before.budget.limit) * 100;
-  const crossed = BUDGET_ALERTS.filter((a) => before.pct < a && after >= a);
+/** Highest alert threshold newly crossed by adding `amount` (80 or 100), or null. */
+export function crossedAlert(before: BudgetStatus, amount: Centavos): BudgetAlertLevel | null {
+  const { limit } = before.budget;
+  const after = before.spent + amount;
+  const crossed = BUDGET_ALERTS.filter((level) => !reaches(before.spent, limit, level) && reaches(after, limit, level));
   return crossed.length ? crossed[crossed.length - 1] : null;
+}
+
+export interface BudgetAlert {
+  status: BudgetStatus;
+  /** The highest threshold reached. */
+  level: BudgetAlertLevel;
+  /** near: 80-99%, limit: exactly 100%, over: above 100%. */
+  kind: 'near' | 'limit' | 'over';
+  title: string;
+  message: string;
+}
+
+/** The alert for a budget's current spending, or null while it is under 80%. */
+export function budgetAlert(status: BudgetStatus): BudgetAlert | null {
+  if (status.state === 'ok') return null;
+  const { budget, spent, remaining } = status;
+  const when = budget.period === 'weekly' ? 'this week' : 'this month';
+  if (status.state === 'over') {
+    return {
+      status, level: 100, kind: 'over',
+      title: `Over your ${budget.category} budget`,
+      message: `${formatPeso(spent)} spent against a ${formatPeso(budget.limit)} ${budget.period} limit, ${formatPeso(-remaining)} over.`
+    };
+  }
+  if (status.state === 'limit') {
+    return {
+      status, level: 100, kind: 'limit',
+      title: `${budget.category} budget limit reached`,
+      message: `You've used all ${formatPeso(budget.limit)} of your ${budget.period} budget ${when}.`
+    };
+  }
+  return {
+    status, level: 80, kind: 'near',
+    title: `${budget.category} budget at ${Math.floor(status.pct)}%`,
+    message: `${formatPeso(spent)} of ${formatPeso(budget.limit)} used, ${formatPeso(remaining)} left ${when}.`
+  };
+}
+
+const ALERT_RANK = { over: 3, limit: 2, near: 1 } as const;
+
+/** Alerts for every budget at 80% or more, most serious first. */
+export function activeBudgetAlerts(statuses: BudgetStatus[]): BudgetAlert[] {
+  return statuses
+    .map(budgetAlert)
+    .filter((a): a is BudgetAlert => a !== null)
+    .sort((x, y) => ALERT_RANK[y.kind] - ALERT_RANK[x.kind] || y.status.pct - x.status.pct);
+}
+
+/**
+ * Alerts to show right after adding an expense: budgets for its category, in the current week or
+ * month, that the expense pushes across 80% or 100%. `transactions` must not include the new expense.
+ */
+export function expenseAlerts(
+  budgets: Budget[],
+  transactions: Transaction[],
+  expense: { category: string; amount: Centavos; occurredOn: ISODate },
+  today: ISODate
+): BudgetAlert[] {
+  const alerts: BudgetAlert[] = [];
+  for (const budget of budgets) {
+    if (budget.category !== expense.category) continue;
+    const { start, end } = periodRange(budget.period, today);
+    if (!inRange(expense.occurredOn, start, end)) continue; // back-dated outside this week or month
+    const before = budgetStatus(budget, transactions, today);
+    if (crossedAlert(before, expense.amount) === null) continue;
+    const alert = budgetAlert(statusFor(budget, start, end, before.spent + expense.amount));
+    if (alert) alerts.push(alert);
+  }
+  return alerts.sort((x, y) => ALERT_RANK[y.kind] - ALERT_RANK[x.kind]);
 }
 
 /* ---------- goals ---------- */

@@ -1,17 +1,19 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, parsePeso, todayIn, type WalletKind } from '@finora/core';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, expenseAlerts, parsePeso, periodRange, todayIn, type Category, type Transaction, type WalletKind } from '@finora/core';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from '@finora/core';
 import { createClient } from '@/lib/supabase/server';
 
-export type FormState = { error?: string; ok?: string };
+export type FormState = { error?: string; ok?: string; warning?: string };
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
-function done(message: string): FormState {
+function done(message: string, warning?: string): FormState {
   revalidatePath('/', 'layout');
-  return { ok: message };
+  return warning ? { ok: message, warning } : { ok: message };
 }
 
 type TxFields = {
@@ -43,14 +45,43 @@ function readTransaction(f: FormData): { error: string } | { fields: TxFields } 
   return { fields: { kind, category, amount, title, note: str(f, 'note') || null, occurred_on: occurredOn, wallet_id: walletId } };
 }
 
+/** Budget alerts this expense would trigger. Call before inserting it. Never blocks saving. */
+async function budgetWarning(supabase: SupabaseClient<Database>, fields: TxFields): Promise<string | undefined> {
+  if (fields.kind !== 'expense') return undefined;
+  try {
+    const { data: rows } = await supabase.from('budgets').select('*').eq('category', fields.category);
+    if (!rows?.length) return undefined;
+    const { data: profile } = await supabase.from('profiles').select('time_zone').maybeSingle();
+    const today = todayIn(profile?.time_zone ?? 'Asia/Manila');
+    const budgets = rows.map((b) => ({ id: b.id, category: b.category as Category, period: b.period, limit: Number(b.limit_amount) }));
+    const since = budgets.map((b) => periodRange(b.period, today).start).sort()[0];
+    const { data: spent } = await supabase.from('transactions').select('*').eq('kind', 'expense').eq('category', fields.category).gte('occurred_on', since);
+    const transactions: Transaction[] = (spent ?? []).map((t) => ({
+      id: t.id,
+      walletId: t.wallet_id,
+      kind: t.kind,
+      category: t.category as Category,
+      amount: Number(t.amount),
+      title: t.title,
+      note: t.note,
+      occurredOn: t.occurred_on
+    }));
+    const alerts = expenseAlerts(budgets, transactions, { category: fields.category, amount: fields.amount, occurredOn: fields.occurred_on }, today);
+    return alerts.length ? alerts.map((a) => `${a.title}. ${a.message}`).join(' ') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function addTransaction(_p: FormState, f: FormData): Promise<FormState> {
   const parsed = readTransaction(f);
   if ('error' in parsed) return parsed;
 
   const supabase = await createClient();
+  const warning = await budgetWarning(supabase, parsed.fields);
   const { error } = await supabase.from('transactions').insert(parsed.fields);
   if (error) return { error: 'Couldn’t save that. ' + error.message };
-  return done(parsed.fields.kind === 'income' ? 'Income added.' : 'Expense added.');
+  return done(parsed.fields.kind === 'income' ? 'Income added.' : 'Expense added.', warning);
 }
 
 /** Edits a transaction. The tx_balance trigger moves the wallet balances to match. */

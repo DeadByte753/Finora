@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import {
+  activeBudgetAlerts,
   allowancePlan,
   budgetStatus,
   categoryColor,
@@ -15,6 +16,7 @@ import {
 } from '@finora/core';
 import { formatDate, loadFinances } from '@/lib/data';
 import { AllowancePlanner } from '@/components/AllowancePlanner';
+import { BudgetAlerts } from '@/components/BudgetAlerts';
 import { CountUp } from '@/components/CountUp';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Bar, Empty, PageHeader, stateStyle } from '@/components/ui';
@@ -60,20 +62,9 @@ export default async function Dashboard() {
   const goals = f.goals.map((g) => goalPace(g, f.today));
   const saved = f.goals.reduce((s, g) => s + g.saved, 0);
   const walletName = new Map(f.wallets.map((w) => [w.id, w.name]));
-  const over = budgets.filter((b) => b.state === 'over');
-  const near = budgets.filter((b) => b.state === 'warning');
+  const alerts = activeBudgetAlerts(budgets);
 
   const insights = [
-    ...over.map((b) => ({
-      tone: 'bg-over-bg text-over',
-      title: `Over your ${b.budget.category} budget`,
-      body: `${formatPeso(b.spent)} spent against a ${formatPeso(b.budget.limit)} ${b.budget.period} limit, ${formatPeso(-b.remaining)} over.`
-    })),
-    ...near.map((b) => ({
-      tone: 'bg-warn-bg text-warn',
-      title: `${b.budget.category} budget at ${Math.round(b.pct)}%`,
-      body: `${formatPeso(b.remaining)} left until ${formatDate(b.end, { month: 'short', day: 'numeric' })}.`
-    })),
     ...(spendChange !== null
       ? [{
           tone: 'bg-surface-alt text-ink',
@@ -90,6 +81,8 @@ export default async function Dashboard() {
         <Link href="/transactions?new=income" className="px-btn">Add allowance</Link>
         <Link href="/transactions?new=expense" className="px-btn px-btn-primary">+ Add expense</Link>
       </PageHeader>
+
+      <BudgetAlerts alerts={alerts} />
 
       <section className="stagger grid gap-5 xl:grid-cols-3">
         <div className="px-hero flex flex-wrap gap-6 xl:col-span-2">

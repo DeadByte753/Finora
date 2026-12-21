@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  activeBudgetAlerts,
   allowancePlan,
+  budgetAlert,
   budgetStatus,
   changePct,
   crossedAlert,
+  expenseAlerts,
   formatPeso,
   goalPace,
   parsePeso,
@@ -97,13 +100,79 @@ test('budget status: transportation weekly is over (₱237 of ₱220)', () => {
   assert.equal(b.remaining, -1700);
 });
 
-test('budget alerts fire once per threshold', () => {
+test('budget alerts fire once per threshold (80% and 100%)', () => {
   const b = budgetStatus({ id: 'f', category: 'Food', period: 'monthly', limit: 26000 }, transactions, '2026-10-31');
-  assert.equal(b.spent, 19000);
+  assert.equal(b.spent, 19000); // 73%
   assert.equal(b.state, 'ok');
-  assert.equal(crossedAlert(b, 1000), 75);
-  assert.equal(crossedAlert(b, 10000), 100);
+  assert.equal(crossedAlert(b, 1000), null); // 76.9%: no alert any more at 75
+  assert.equal(crossedAlert(b, 2000), 80); // 80.8%
+  assert.equal(crossedAlert(b, 7000), 100); // exactly the limit
+  assert.equal(crossedAlert(b, 10000), 100); // jumps past both: reports the higher one
   assert.equal(crossedAlert(b, 100), null);
+});
+
+test('budget state changes exactly at 80%, 100% and just over', () => {
+  const state = (spent: number) =>
+    budgetStatus({ id: 'x', category: 'Food', period: 'monthly', limit: 10000 }, [tx('x', 'Meal', 'Food', 'cash', '2026-10-15', spent)], '2026-10-31').state;
+  assert.equal(state(7999), 'ok'); // 79.99%
+  assert.equal(state(8000), 'warning'); // exactly 80%
+  assert.equal(state(9999), 'warning');
+  assert.equal(state(10000), 'limit'); // exactly 100%
+  assert.equal(state(10001), 'over');
+});
+
+test('budgetAlert describes each level and stays quiet under 80%', () => {
+  const at = (spent: number, period: 'weekly' | 'monthly' = 'monthly') =>
+    budgetAlert(budgetStatus({ id: 'x', category: 'Food', period, limit: 10000 }, [tx('x', 'Meal', 'Food', 'cash', '2026-10-30', spent)], '2026-10-31'));
+  assert.equal(at(7900), null);
+  const near = at(8500)!;
+  assert.equal(near.kind, 'near');
+  assert.equal(near.level, 80);
+  assert.equal(near.title, 'Food budget at 85%');
+  assert.equal(near.message, '₱85.00 of ₱100.00 used, ₱15.00 left this month.');
+  assert.equal(at(8500, 'weekly')!.message, '₱85.00 of ₱100.00 used, ₱15.00 left this week.');
+  assert.equal(at(9999)!.title, 'Food budget at 99%'); // never rounds up to 100%
+  const full = at(10000)!;
+  assert.equal(full.kind, 'limit');
+  assert.equal(full.level, 100);
+  assert.equal(full.title, 'Food budget limit reached');
+  const over = at(11000)!;
+  assert.equal(over.kind, 'over');
+  assert.equal(over.message, '₱110.00 spent against a ₱100.00 monthly limit, ₱10.00 over.');
+});
+
+test('active alerts list the most serious first', () => {
+  const rows = [
+    budgetStatus({ id: 'a', category: 'Food', period: 'monthly', limit: 26000 }, transactions, '2026-10-31'), // 73%: no alert
+    budgetStatus({ id: 'b', category: 'Transportation', period: 'weekly', limit: 22000 }, transactions, '2026-10-31'), // 107%: over
+    budgetStatus({ id: 'c', category: 'Education', period: 'monthly', limit: 50000 }, transactions, '2026-10-31') // 90%: near
+  ];
+  const alerts = activeBudgetAlerts(rows);
+  assert.deepEqual(alerts.map((a) => [a.status.budget.category, a.kind]), [['Transportation', 'over'], ['Education', 'near']]);
+});
+
+test('expense alerts: warns only when the new expense crosses a threshold in the current period', () => {
+  const budgets = [
+    { id: 'm', category: 'Food' as const, period: 'monthly' as const, limit: 26000 },
+    { id: 'w', category: 'Food' as const, period: 'weekly' as const, limit: 20000 },
+    { id: 'o', category: 'Education' as const, period: 'monthly' as const, limit: 1000 }
+  ];
+  const food = (amount: number, occurredOn = '2026-10-31') => expenseAlerts(budgets, transactions, { category: 'Food', amount, occurredOn }, '2026-10-31');
+  // Food this month: ₱190 of ₱260 (73%). This week: ₱190 of ₱200 (95%).
+  assert.deepEqual(food(500), []); // week 97.5%, month 75.4%: nothing newly crossed
+  const week = food(1000); // week reaches exactly 100%; month is 76.9%
+  assert.deepEqual(week.map((a) => [a.status.budget.id, a.kind]), [['w', 'limit']]);
+  const both = food(2000); // week 105% (over), month 80.8% (near)
+  assert.deepEqual(both.map((a) => [a.status.budget.id, a.kind]), [['w', 'over'], ['m', 'near']]);
+  assert.deepEqual(food(2000, '2026-09-30'), []); // back-dated to last month: no effect on this period
+  assert.deepEqual(expenseAlerts(budgets, transactions, { category: 'Transportation', amount: 99999, occurredOn: '2026-10-31' }, '2026-10-31'), []); // no budget for it
+});
+
+test('expense alerts do not repeat once a threshold is already passed', () => {
+  const heavy = [...transactions, tx('h', 'Feast', 'Food', 'cash', '2026-10-31', 4000)]; // 23000 of 26000 = 88%
+  const budgets = [{ id: 'm', category: 'Food' as const, period: 'monthly' as const, limit: 26000 }];
+  assert.deepEqual(expenseAlerts(budgets, heavy, { category: 'Food', amount: 500, occurredOn: '2026-10-31' }, '2026-10-31'), []);
+  assert.equal(expenseAlerts(budgets, heavy, { category: 'Food', amount: 3000, occurredOn: '2026-10-31' }, '2026-10-31')[0].kind, 'limit');
 });
 
 test('goal pace matches the savings screen', () => {

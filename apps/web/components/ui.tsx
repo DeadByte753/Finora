@@ -13,6 +13,7 @@ export function Bar({ pct, color = '#10B981', label }: { pct: number; color?: st
 export const stateStyle: Record<BudgetState, { tag: string; cls: string; bar: string }> = {
   over: { tag: 'Over budget', cls: 'bg-over-bg text-over shake', bar: '#EA580C' },
   warning: { tag: 'Near limit', cls: 'bg-warn-bg text-warn', bar: '#F59E0B' },
+  limit: { tag: 'Limit reached', cls: 'bg-over-bg text-over', bar: '#EA580C' },
   ok: { tag: 'On track', cls: 'bg-ok-bg text-positive', bar: '#10B981' }
 };
 

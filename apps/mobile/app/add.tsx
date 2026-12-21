@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { ScrollView, TextInput, View } from 'react-native';
+import { Alert, ScrollView, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, parsePeso } from '@finora/core';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, expenseAlerts, parsePeso } from '@finora/core';
 import { useFinances } from '@/lib/finances';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
@@ -35,6 +35,8 @@ export default function Add() {
     if (!value) return setError('Enter an amount above ₱0, like 95 or 1,500.50.');
     if (!walletId) return setError('Add a wallet first.');
     setBusy(true);
+    // Work out the budget alerts before saving, from the transactions that don't include this one yet.
+    const alerts = kind === 'expense' && data ? expenseAlerts(data.budgets, data.transactions, { category, amount: value, occurredOn: data.today }, data.today) : [];
     const { error: e } = await supabase.from('transactions').insert({
       kind,
       category,
@@ -46,7 +48,8 @@ export default function Add() {
     setBusy(false);
     if (e) return setError(e.message);
     await refresh();
-    router.back();
+    if (alerts.length === 0) return router.back();
+    Alert.alert(alerts.length === 1 ? 'Budget alert' : 'Budget alerts', alerts.map((a) => `${a.title}. ${a.message}`).join('\n\n'), [{ text: 'OK', onPress: () => router.back() }]);
   }
 
   return (

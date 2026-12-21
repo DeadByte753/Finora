@@ -5,7 +5,7 @@ import { formatDate, loadFinances } from '@/lib/data';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Empty, PageHeader } from '@/components/ui';
 import { ActionButton, ActionForm } from '@/components/forms';
-import { addTransaction, deleteTransaction } from '../actions';
+import { addTransaction, deleteTransaction, updateTransaction } from '../actions';
 
 export const metadata: Metadata = { title: 'Transactions' };
 
@@ -20,6 +20,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
   const newKind = sp.new === 'income' ? 'income' : 'expense';
   const walletName = new Map(f.wallets.map((w) => [w.id, w.name]));
   const all = totals(f.transactions);
+  const editing = f.transactions.find((t) => t.id === sp.edit);
 
   const rows = f.transactions.filter(
     (t) => (type === 'all' || t.kind === type) && (!q || t.title.toLowerCase().includes(q) || t.category.toLowerCase().includes(q))
@@ -30,6 +31,8 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
     const p = new URLSearchParams({ ...(type !== 'all' && { type }), ...(q && { q }), ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, String(v)])) });
     return `/transactions?${p}`;
   };
+
+  const editHref = (id: string) => `${link({ edit: id })}#edit`;
 
   return (
     <>
@@ -42,6 +45,52 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
         <div className="px-card"><p className="text-muted">Total expenses</p><p className="px-money mt-2 text-[17px]">{formatPeso(all.expenses)}</p></div>
         <div className="px-card"><p className="text-muted">Remaining balance</p><p className="px-money mt-2 text-[17px]">{formatPeso(all.balance)}</p></div>
       </section>
+
+      {editing && (
+        <section id="edit" className="px-card">
+          <h2 className="mb-4 text-[13px]">Edit {editing.kind === 'income' ? 'income' : 'expense'}</h2>
+          <ActionForm
+            key={`${editing.id}|${editing.title}|${editing.amount}|${editing.category}|${editing.walletId}|${editing.occurredOn}|${editing.note ?? ''}`}
+            action={updateTransaction}
+            className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          >
+            <input type="hidden" name="id" value={editing.id} />
+            <input type="hidden" name="kind" value={editing.kind} />
+            <div>
+              <label htmlFor="edit-title" className="px-label">What was it?</label>
+              <input id="edit-title" name="title" required maxLength={80} defaultValue={editing.title} className="px-input" />
+            </div>
+            <div>
+              <label htmlFor="edit-amount" className="px-label">Amount (₱)</label>
+              <input id="edit-amount" name="amount" required inputMode="decimal" defaultValue={(editing.amount / 100).toFixed(2)} className="px-input" />
+            </div>
+            <div>
+              <label htmlFor="edit-category" className="px-label">Category</label>
+              <select id="edit-category" name="category" defaultValue={editing.category} className="px-input">
+                {(editing.kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-walletId" className="px-label">Wallet</label>
+              <select id="edit-walletId" name="walletId" defaultValue={editing.walletId} className="px-input">
+                {f.wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-occurredOn" className="px-label">Date</label>
+              <input id="edit-occurredOn" name="occurredOn" type="date" defaultValue={editing.occurredOn} required className="px-input" />
+            </div>
+            <div>
+              <label htmlFor="edit-note" className="px-label">Note (optional)</label>
+              <input id="edit-note" name="note" maxLength={120} defaultValue={editing.note ?? ''} className="px-input" />
+            </div>
+            <div className="flex flex-wrap gap-3 sm:col-span-2 lg:col-span-3">
+              <button type="submit" className="px-btn px-btn-primary">Save changes</button>
+              <Link href={link({})} className="px-btn">Close</Link>
+            </div>
+          </ActionForm>
+        </section>
+      )}
 
       <section id="new" className="px-card">
         <h2 className="mb-4 text-[13px]">{newKind === 'income' ? 'Add income' : 'Add expense'}</h2>
@@ -130,7 +179,10 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
                     <td className={`px-money border-b-2 border-dashed border-track p-3 text-right text-[12px] ${t.kind === 'income' ? 'text-positive' : ''}`}>
                       {formatPeso(t.kind === 'income' ? t.amount : -t.amount, { sign: true })}
                     </td>
-                    <td className="border-b-2 border-dashed border-track p-3 text-right">
+                    <td className="whitespace-nowrap border-b-2 border-dashed border-track p-3 text-right">
+                      <Link href={editHref(t.id)} aria-label={`Edit ${t.title}`} className="inline-flex min-h-[44px] items-center px-2 text-positive underline">
+                        Edit
+                      </Link>
                       <ActionButton action={deleteTransaction.bind(null, t.id)} label={`Delete ${t.title}`} className="min-h-[44px] px-2 text-over underline">
                         Delete
                       </ActionButton>

@@ -72,14 +72,14 @@ export default function Activity() {
         {rows.slice(0, limit).map((t) => (
           <Row key={t.id} style={{ paddingVertical: 8, borderBottomWidth: 2, borderStyle: 'dashed', borderColor: colors.track }}>
             <View style={{ flex: 1 }}>
-              <T numberOfLines={1} onLongPress={() => confirmDelete(t.id, t.title)}>{t.title}</T>
+              <T numberOfLines={1} accessibilityRole="button" accessibilityHint="Opens the editor" onPress={() => router.push({ pathname: '/edit', params: { id: t.id } })} onLongPress={() => confirmDelete(t.id, t.title)}>{t.title}</T>
               <T muted size={16}>{t.category} · {walletName.get(t.walletId)} · {shortDate(t.occurredOn)}</T>
             </View>
             <Money value={t.kind === 'income' ? t.amount : -t.amount} sign size={9} color={t.kind === 'income' ? colors.positive : undefined} />
           </Row>
         ))}
         {rows.length > limit && <Btn title={`Show more (${rows.length - limit} left)`} onPress={() => setLimit((l) => l + PAGE)} />}
-        {rows.length > 0 && <T muted size={16}>Long-press a transaction to delete it.</T>}
+        {rows.length > 0 && <T muted size={16}>Tap a transaction to edit it. Long-press to delete.</T>}
       </Card>
     </Screen>
   );

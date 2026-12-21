@@ -14,7 +14,18 @@ function done(message: string): FormState {
   return { ok: message };
 }
 
-export async function addTransaction(_p: FormState, f: FormData): Promise<FormState> {
+type TxFields = {
+  kind: 'income' | 'expense';
+  category: string;
+  amount: number;
+  title: string;
+  note: string | null;
+  occurred_on: string;
+  wallet_id: string;
+};
+
+/** Shared by add and update so both enforce the same rules. */
+function readTransaction(f: FormData): { error: string } | { fields: TxFields } {
   const kind = str(f, 'kind') === 'income' ? 'income' : 'expense';
   const category = str(f, 'category');
   const allowed: readonly string[] = kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
@@ -29,18 +40,31 @@ export async function addTransaction(_p: FormState, f: FormData): Promise<FormSt
   if (!walletId) return { error: 'Pick the wallet it came from or went to.' };
   if (!isDate(occurredOn)) return { error: 'Pick a date.' };
 
+  return { fields: { kind, category, amount, title, note: str(f, 'note') || null, occurred_on: occurredOn, wallet_id: walletId } };
+}
+
+export async function addTransaction(_p: FormState, f: FormData): Promise<FormState> {
+  const parsed = readTransaction(f);
+  if ('error' in parsed) return parsed;
+
   const supabase = await createClient();
-  const { error } = await supabase.from('transactions').insert({
-    kind,
-    category,
-    amount,
-    title,
-    note: str(f, 'note') || null,
-    occurred_on: occurredOn,
-    wallet_id: walletId
-  });
+  const { error } = await supabase.from('transactions').insert(parsed.fields);
   if (error) return { error: 'Couldn’t save that. ' + error.message };
-  return done(kind === 'income' ? 'Income added.' : 'Expense added.');
+  return done(parsed.fields.kind === 'income' ? 'Income added.' : 'Expense added.');
+}
+
+/** Edits a transaction. The tx_balance trigger moves the wallet balances to match. */
+export async function updateTransaction(_p: FormState, f: FormData): Promise<FormState> {
+  const id = str(f, 'id');
+  if (!id) return { error: 'Transaction not found.' };
+  const parsed = readTransaction(f);
+  if ('error' in parsed) return parsed;
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('transactions').update(parsed.fields).eq('id', id).select('id');
+  if (error) return { error: 'Couldn’t save that. ' + error.message };
+  if (!data?.length) return { error: 'That transaction no longer exists.' };
+  return done('Transaction updated.');
 }
 
 export async function deleteTransaction(id: string) {

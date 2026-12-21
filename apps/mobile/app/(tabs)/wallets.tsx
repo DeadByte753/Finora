@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { Pressable, TextInput, View } from 'react-native';
+import { router } from 'expo-router';
 import { parsePeso } from '@finora/core';
 import { shortDate, useFinances } from '@/lib/finances';
 import { supabase } from '@/lib/supabase';
@@ -61,6 +62,7 @@ export default function Wallets() {
             <Money value={w.balance} size={10} />
           </Row>
           <Btn title={w.spendable ? 'Used for daily spending ✓' : 'Not for spending · turn on'} onPress={() => toggleSpendable(w.id, !w.spendable)} />
+          <Btn title="Edit or delete" onPress={() => router.push({ pathname: '/edit-wallet', params: { id: w.id } })} accessibilityLabel={`Edit or delete ${w.name}`} />
         </Card>
       ))}
 
@@ -80,14 +82,17 @@ export default function Wallets() {
       {data.transfers.length > 0 && (
         <Card index={6}>
           <H size={11}>Recent transfers</H>
+          <T muted size={16}>Tap a transfer to edit or delete it.</T>
           {data.transfers.slice(0, 5).map((t) => (
-            <Row key={t.id} style={{ paddingVertical: 6, borderBottomWidth: 2, borderStyle: 'dashed', borderColor: colors.track }}>
+            <Pressable key={t.id} accessibilityRole="button" accessibilityLabel={`Edit transfer ${walletName.get(t.from)} to ${walletName.get(t.to)}`} onPress={() => router.push({ pathname: '/edit-transfer', params: { id: t.id } })}>
+            <Row style={{ paddingVertical: 6, borderBottomWidth: 2, borderStyle: 'dashed', borderColor: colors.track }}>
               <View style={{ flex: 1 }}>
                 <T>{walletName.get(t.from)} → {walletName.get(t.to)}</T>
                 <T muted size={16}>{shortDate(t.occurredOn)}{t.note ? ` · ${t.note}` : ''}</T>
               </View>
               <Money value={t.amount} size={9} />
             </Row>
+            </Pressable>
           ))}
         </Card>
       )}

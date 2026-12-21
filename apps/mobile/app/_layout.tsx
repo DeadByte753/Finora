@@ -42,6 +42,9 @@ function Gate() {
             <Stack.Screen name="add" options={{ presentation: 'modal' }} />
             <Stack.Screen name="bills" />
             <Stack.Screen name="edit" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="edit-wallet" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="edit-goal" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="edit-transfer" options={{ presentation: 'modal' }} />
             <Stack.Screen name="login" />
           </Stack>
         </FinancesProvider>

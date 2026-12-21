@@ -235,3 +235,85 @@ export async function markBillPaid(_p: FormState, f: FormData): Promise<FormStat
   }
   return done('Bill paid and recorded.');
 }
+
+const WALLET_KINDS: readonly string[] = ['cash', 'ewallet', 'bank'];
+
+export async function updateWallet(_p: FormState, f: FormData): Promise<FormState> {
+  const id = str(f, 'id');
+  const name = str(f, 'name');
+  const kind = str(f, 'kind');
+  if (!id) return { error: 'Wallet not found.' };
+  if (!name) return { error: 'Name the wallet, like "Maya".' };
+  if (name.length > 40) return { error: 'Keep the name under 40 characters.' };
+  if (!WALLET_KINDS.includes(kind)) return { error: 'Pick a wallet type.' };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from('wallets')
+    .update({ name, kind: kind as WalletKind, spendable: f.get('spendable') === 'on' })
+    .eq('id', id)
+    .select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That wallet no longer exists.' };
+  return done('Wallet updated.');
+}
+
+/** Deletes the wallet plus, through the foreign keys, every transaction and transfer that touches it. */
+export async function deleteWallet(id: string): Promise<FormState> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('wallets').delete().eq('id', id).select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That wallet no longer exists.' };
+  return done('Wallet deleted.');
+}
+
+export async function updateGoal(_p: FormState, f: FormData): Promise<FormState> {
+  const id = str(f, 'id');
+  const name = str(f, 'name');
+  const target = parsePeso(str(f, 'target'));
+  const targetDate = str(f, 'targetDate');
+  if (!id) return { error: 'Goal not found.' };
+  if (!name) return { error: 'Name your goal, like "New laptop".' };
+  if (name.length > 60) return { error: 'Keep the name under 60 characters.' };
+  if (!target) return { error: 'Enter a target above ₱0.' };
+  if (targetDate && !isDate(targetDate)) return { error: 'Pick a valid date or leave it empty.' };
+
+  const supabase = await createClient();
+  // The goal_target_edit trigger re-checks whether the goal is reached after a target change.
+  const { data, error } = await supabase.from('goals').update({ name, target, target_date: targetDate || null }).eq('id', id).select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That goal no longer exists.' };
+  return done('Goal updated.');
+}
+
+/** Deletes the goal and its deposit history. Goal savings are tracked apart from wallets, so no balance changes. */
+export async function deleteGoal(id: string): Promise<FormState> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('goals').delete().eq('id', id).select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That goal no longer exists.' };
+  return done('Goal deleted.');
+}
+
+export async function updateTransfer(_p: FormState, f: FormData): Promise<FormState> {
+  const id = str(f, 'id');
+  const amount = parsePeso(str(f, 'amount'));
+  if (!id) return { error: 'Transfer not found.' };
+  if (!amount) return { error: 'Enter an amount above ₱0.' };
+
+  const supabase = await createClient();
+  // The transfer_balance trigger reverses the old amount and applies the new one.
+  const { data, error } = await supabase.from('transfers').update({ amount, note: str(f, 'note') || null }).eq('id', id).select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That transfer no longer exists.' };
+  return done('Transfer updated.');
+}
+
+/** The transfer_balance trigger puts the money back in the source wallet. */
+export async function deleteTransfer(id: string): Promise<FormState> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.from('transfers').delete().eq('id', id).select('id');
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: 'That transfer no longer exists.' };
+  return done('Transfer deleted. Balances restored.');
+}

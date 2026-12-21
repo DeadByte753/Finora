@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { TextInput, View } from 'react-native';
+import { router } from 'expo-router';
 import { formatPeso, goalPace, parsePeso } from '@finora/core';
 import { shortDate, useFinances } from '@/lib/finances';
 import { supabase } from '@/lib/supabase';
@@ -64,6 +65,7 @@ export default function Goals() {
             <Btn title="Add" variant="mint" style={{ flex: 1 }} onPress={() => entry(p.goal.id, p.goal.saved, false)} />
             <Btn title="Withdraw" style={{ flex: 1 }} onPress={() => entry(p.goal.id, p.goal.saved, true)} />
           </Row>
+          <Btn title="Edit or delete" onPress={() => router.push({ pathname: '/edit-goal', params: { id: p.goal.id } })} accessibilityLabel={`Edit or delete ${p.goal.name}`} />
           {!!msg[p.goal.id] && <T accessibilityLiveRegion="polite" style={{ color: msg[p.goal.id].startsWith('Saved') || msg[p.goal.id] === 'Withdrawn.' ? colors.positive : colors.over }}>{msg[p.goal.id]}</T>}
         </Card>
       ))}
@@ -74,10 +76,11 @@ export default function Goals() {
             <View style={{ width: 36, height: 36, backgroundColor: '#10B981', borderWidth: 2, borderColor: colors.outline, alignItems: 'center', justifyContent: 'center' }}>
               <H size={12} style={{ color: '#0B1B3F' }}>✓</H>
             </View>
-            <View>
+            <View style={{ flex: 1 }}>
               <T size={20}>{p.goal.name}</T>
               <T size={16} style={{ color: colors.positive }}>{formatPeso(p.goal.saved)} saved</T>
             </View>
+            <Btn title="Edit" onPress={() => router.push({ pathname: '/edit-goal', params: { id: p.goal.id } })} accessibilityLabel={`Edit or delete ${p.goal.name}`} />
           </Row>
         </Card>
       ))}

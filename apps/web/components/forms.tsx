@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useRef, useTransition } from 'react';
+import { useActionState, useEffect, useRef, useState, useTransition } from 'react';
 import type { FormState } from '@/app/(app)/actions';
 
 type Action = (prev: FormState, form: FormData) => Promise<FormState>;
@@ -44,5 +44,44 @@ export function DemoButton({ action }: { action: () => Promise<FormState> }) {
       </button>
       {state.error && <p className="text-over">{state.error}</p>}
     </form>
+  );
+}
+
+/** Destructive button: asks the browser to confirm first, then runs the action and shows any error. */
+export function ConfirmButton({
+  action,
+  message,
+  children,
+  label,
+  className = 'px-btn'
+}: {
+  action: () => Promise<FormState | void>;
+  message: string;
+  children: React.ReactNode;
+  label?: string;
+  className?: string;
+}) {
+  const [pending, start] = useTransition();
+  const [error, setError] = useState('');
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={pending}
+        className={`${className} disabled:opacity-60`}
+        onClick={() => {
+          if (!window.confirm(message)) return;
+          setError('');
+          start(async () => {
+            const res = await action();
+            if (res && res.error) setError(res.error);
+          });
+        }}
+      >
+        {children}
+      </button>
+      {error && <span role="alert" className="text-over">{error}</span>}
+    </>
   );
 }

@@ -2,6 +2,7 @@ import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { createClient } from '@supabase/supabase-js';
+import type { Database } from '@finora/core';
 
 // Expo inlines EXPO_PUBLIC_* at build time, so these must be read as plain property accesses.
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -13,7 +14,7 @@ if (!url || !key || url.includes('YOUR-PROJECT') || key === 'your-anon-key') {
   );
 }
 
-export const supabase = createClient(url, key, {
+export const supabase = createClient<Database>(url, key, {
   auth: {
     storage: AsyncStorage,
     autoRefreshToken: true,

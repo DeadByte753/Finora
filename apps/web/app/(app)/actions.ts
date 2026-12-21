@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, parsePeso } from '@finora/core';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, parsePeso, type WalletKind } from '@finora/core';
 import { createClient } from '@/lib/supabase/server';
 
 export type FormState = { error?: string; ok?: string };
@@ -51,7 +51,7 @@ export async function deleteTransaction(id: string) {
 
 export async function addWallet(_p: FormState, f: FormData): Promise<FormState> {
   const name = str(f, 'name');
-  const kind = str(f, 'kind');
+  const kind = str(f, 'kind') as WalletKind;
   const opening = parsePeso(str(f, 'opening') || '0');
   if (!name) return { error: 'Name the wallet, like "Maya".' };
   if (!['cash', 'ewallet', 'bank'].includes(kind)) return { error: 'Pick a wallet type.' };
